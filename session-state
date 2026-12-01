@@ -1,7 +1,7 @@
 # Session state
 
-Phase: complete — ready to publish
-Status: green
+Phase: complete — published 0.1.0
+Status: green (npm live; one staged 0.1.1 awaiting 2FA)
 
 ## Milestones
 
@@ -57,6 +57,20 @@ Status: green
 - Full history scan: pass (57 blob/path pairs, 1 binary/large skipped;
   identity only the repository owner's project address).
 - `npm pack --dry-run`: 16 files, 26.0 kB tarball, includes `dist/` and `bin/`.
+
+## Publication (2026-12-01)
+
+- `@shing.wong/sure-wasm-helper@0.1.0` is live on npm: 16 files, 91,992 bytes,
+  shasum `216b2773813f8d7c9d5919af9f8b5e693ff32869`.
+- Verified from a clean consumer directory: `npm install`, all six subpath
+  exports import, and `npx sure-pack --help` runs from the published `bin`.
+- npm's staged-publishing flow created a public `0.0.0-stage` placeholder on
+  the first attempt; the real `0.1.0` propagated a few minutes later.
+- A redundant `0.1.1` stage (`5f605ee3-7281-4f81-86e4-e39b59f4ed69`) remains
+  `validating`; approving or rejecting it needs npm 2FA. `0.1.0` is `latest`,
+  so it is harmless, but it should be withdrawn on npmjs.com when convenient.
+- The repository `package.json` stays at `0.1.0`; the only post-publish change
+  is the normalised `bin` path (`bin/sure-pack.mjs`, no leading `./`).
 
 ## Open risks
 
