@@ -575,7 +575,7 @@ export async function runSurePackCli(argv: string[] = process.argv.slice(2)): Pr
 }
 
 /** Exported for the packaged binary's own `--version` diagnostics. */
-export const packagerVersion = "0.1.0";
+export const packagerVersion = "0.1.3";
 
 /** Exported for callers that need the default executable suffix. */
 export function defaultExecutableName(app: string, platform = process.platform): string {

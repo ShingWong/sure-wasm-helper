@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
   existsSync,
+  readFileSync,
   readdirSync,
 } from "node:fs";
 import {
@@ -20,6 +21,7 @@ import { fileURLToPath } from "node:url";
 import {
   computeStamp,
   defaultExecutableName,
+  packagerVersion,
   parsePackageCli,
   resolvePackagePlan,
   runSurePackCli,
@@ -32,6 +34,11 @@ const entry = join(root, "fixtures", "synthetic-app", "entry.ts");
 const uiDir = join(root, "fixtures", "synthetic-app", "ui");
 const core = join(root, "fixtures", "synthetic-core.wasm");
 const out = join(root, "test", ".tmp", "plan-only");
+
+test("packagerVersion matches package.json", () => {
+  const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  assert.equal(packagerVersion, pkg.version);
+});
 
 test("package plan collects UI, core and extra assets with env defaults", async () => {
   const dir = await mkdtemp(join(tmpdir(), "sure-packager-assets-"));
