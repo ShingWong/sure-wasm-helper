@@ -1,6 +1,6 @@
 # Session state
 
-Phase: hardening — `wasi-socket` adapter (branch `feat/wasi-hardening`)
+Phase: hardening — loopback host (branch `feat/loopback-hardening`, stacked on `feat/wasi-hardening`)
 Status: green locally; 0.1.2 prepared, not published (0.1.1 remains staged on npm)
 
 ## Milestones
@@ -47,6 +47,13 @@ Status: green locally; 0.1.2 prepared, not published (0.1.1 remains staged on np
 - `listen()` always attaches a child `'error'` listener, forwards
   `E_WASI_SOCKET_FAILED` to `onError`, and flushes a non-empty trailing line on
   close.
+- Path containment in `loopback-host` uses `isPathWithin(root, file, separator =
+  sep)`; the `..`/backslash guards stay ahead of it, so Windows support does not
+  weaken traversal checks.
+- `onWsClose` runs once per accepted socket (normal close and `terminate()`);
+  thrown or rejected callbacks are logged, never fatal.
+- `relayPort: false` means single-port mode: upgrades share the UI server and
+  the handle reports `relayPort === uiPort` with `relayUrl` on the UI port.
 - Docs currency is enforced by `scripts/verify-docs.mjs`.
 
 ## Tests run (master verification, 2026-12-01)
@@ -91,6 +98,29 @@ Status: green locally; 0.1.2 prepared, not published (0.1.1 remains staged on np
   version must never be reused. Publishing and merging belong to the master
   session.
 
+## Loopback hardening (2026-12-01, branch `feat/loopback-hardening`)
+
+- Stacked on `feat/wasi-hardening`; both commits land in one **0.1.2** release.
+  The version is already `0.1.2`, so this branch does not bump it and does not
+  rebase away the WASI commit.
+- `isPathWithin(root, file, separator = sep)` is the exported path boundary.
+  Static serving and `resolveUiFile` share it, so Windows `resolve()` paths are
+  accepted; a raw `..` segment, a backslash in the URL, and sibling prefixes
+  (`C:\uix` vs `C:\ui`) are still rejected.
+- `onWsClose({ context, req, code, reason })` fires exactly once, for a normal
+  client close and for `terminate()`; `reason` is UTF-8 (empty when absent).
+  Async callback failures are logged and the server keeps serving.
+- `relayPort: false` starts no second server, attaches the upgrade handler to
+  the UI server, reports `relayPort === uiPort` and
+  `relayUrl = ws://<host>:<uiPort>/`, and a plain GET on that port still serves
+  the UI with COOP/COEP (426 remains dual-port-only).
+- `close()` terminates active `wss` clients, closes `wss`, then closes whichever
+  servers are bound; it resolves with a client still connected.
+- `npm run verify`: build + **45 tests, 45 pass, 0 fail, 0 skipped** + docs gate.
+  The loopback suite is **7/7**, covering POSIX and Windows separators, one-shot
+  `onWsClose` (including a throwing async callback), prompt `close()` with a live
+  client, and single-port UI + WS + non-426 GET.
+
 ## Open risks
 
 - SEA is experimental in Node 22; the packaged binary pins the build Node.
@@ -103,4 +133,10 @@ Status: green locally; 0.1.2 prepared, not published (0.1.1 remains staged on np
 - `listen()` no longer emits an `error: ...` stdout line; consumers must pass
   `onError` to observe async child failures.
 - A `0.1.1` stage still needs npm 2FA withdrawal; `0.1.2` is prepared but not
-  published.
+  published (one release will contain both the WASI and loopback hardening).
+- Single-port mode shares one origin: any same-origin page can attempt an
+  upgrade, so `onWsUpgrade` must authenticate when that matters.
+- `onWsClose` is observation only; a rejected callback is logged and cannot
+  undo a close or keep the server alive.
+- Windows path separation is proven through explicit `"/"` and `"\\"` separator
+  arguments on Linux, not by running the suite on a Windows host.

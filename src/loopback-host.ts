@@ -6,7 +6,7 @@
 import { spawn } from "node:child_process";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { readFile, stat } from "node:fs/promises";
-import { extname, join, posix, resolve } from "node:path";
+import { extname, join, posix, resolve, sep } from "node:path";
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer } from "ws";
 
@@ -39,7 +39,12 @@ export interface LoopbackHostOptions {
   /** Bind address. Defaults to loopback; overriding it exposes the host. */
   host?: string;
   port?: number;
-  relayPort?: number;
+  /**
+   * Relay port. Pass `false` for single-port mode: no second server is
+   * started, WebSocket upgrades are handled on the UI server, and the handle
+   * reports `relayPort === uiPort` plus `relayUrl = ws://<host>:<uiPort>/`.
+   */
+  relayPort?: number | false;
   noOpen?: boolean;
   /** Return true when the request is fully handled. */
   onHttp?: (req: IncomingMessage, res: ServerResponse) => boolean | void | Promise<boolean | void>;
@@ -48,6 +53,12 @@ export interface LoopbackHostOptions {
     req: IncomingMessage,
   ) => { context?: unknown } | { reject: true; status?: number; reason?: string } | boolean | void | Promise<unknown>;
   onWsMessage?: (info: WsMessageInfo) => void | Promise<void>;
+  /**
+   * Called once when an accepted WebSocket closes, including after
+   * `terminate()`. `reason` is decoded UTF-8 (empty when absent). Errors are
+   * logged and never crash the server.
+   */
+  onWsClose?: (info: WsCloseInfo) => void | Promise<void>;
   maxFrameBytes?: number;
   openBrowser?: boolean;
   log?: (message: string) => void;
@@ -64,16 +75,36 @@ export interface WsMessageInfo {
   send: (payload: unknown) => void;
 }
 
+export interface WsCloseInfo {
+  /** Whatever onWsUpgrade returned in `{ context }`. */
+  context: unknown;
+  req: IncomingMessage;
+  code: number;
+  /** Close reason decoded as UTF-8; empty when the client sent none. */
+  reason: string;
+}
+
 export interface LoopbackHostHandle {
   uiPort: number;
+  /** Relay port; equal to `uiPort` in single-port (`relayPort: false`) mode. */
   relayPort: number;
   uiUrl: string;
+  /** Relay WebSocket URL; on the UI port in single-port mode. */
   relayUrl: string;
   close(): Promise<void>;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * True when `file` is `root` itself or lives below it on the given separator.
+ * `separator` defaults to the platform separator; pass `"/"` or `"\\"`
+ * explicitly when checking paths that came from another platform.
+ */
+export function isPathWithin(root: string, file: string, separator: string = sep): boolean {
+  return file === root || file.startsWith(`${root}${separator}`);
 }
 
 function listen(server: Server, port: number, host: string): Promise<number> {
@@ -153,7 +184,6 @@ export async function createLoopbackHost(options: LoopbackHostOptions): Promise<
   const host = options.host ?? "127.0.0.1";
   const uiDir = resolve(options.uiDir);
   const requestedUiPort = options.port ?? options.defaultUiPort ?? 8788;
-  const requestedRelayPort = options.relayPort ?? options.defaultRelayPort ?? 8787;
   const maxFrameBytes = options.maxFrameBytes ?? DEFAULT_MAX_FRAME_BYTES;
   const log = options.log ?? ((message: string): void => console.warn(message));
 
@@ -212,7 +242,7 @@ export async function createLoopbackHost(options: LoopbackHostOptions): Promise<
       const normalized = posix.normalize(pathname);
       const relative = normalized === "/" ? "index.html" : normalized.replace(/^\/+/, "");
       const file = resolve(join(uiDir, relative));
-      if (file !== uiDir && !file.startsWith(`${uiDir}/`)) {
+      if (!isPathWithin(uiDir, file)) {
         res.writeHead(400, { "content-type": "text/plain; charset=utf-8" });
         res.end("bad path");
         return;
@@ -248,33 +278,46 @@ export async function createLoopbackHost(options: LoopbackHostOptions): Promise<
   const uiPort = await listen(uiServer, requestedUiPort, host);
   const uiUrl = `http://${host}:${uiPort}/`;
 
-  const relayServer = createServer((_req, res) => {
-    const body = JSON.stringify({
-      error: "upgrade required",
-      message: `${options.appName}: this port speaks WebSocket only. Open the UI at ${uiUrl}`,
-      uiUrl,
-    });
-    res.writeHead(426, {
-      "content-type": "application/json; charset=utf-8",
-      "cache-control": "no-store",
-      connection: "close",
-    });
-    res.end(body);
-  });
-
-  let relayPort: number;
-  try {
-    relayPort = await listen(relayServer, requestedRelayPort, host);
-  } catch (error) {
-    await closeServer(uiServer);
-    throw error;
-  }
-  const relayUrl = `ws://${host}:${relayPort}/`;
-
   const wss = new WebSocketServer({ noServer: true, maxPayload: maxFrameBytes + FRAME_SLACK_BYTES });
   const contexts = new WeakMap<WebSocket, unknown>();
 
-  relayServer.on("upgrade", (req, socket, head) => {
+  let relayServer: Server | null = null;
+  let relayPort: number;
+  let relayUrl: string;
+
+  if (options.relayPort === false) {
+    // Single-port mode: WebSocket upgrades share the UI origin. There is no
+    // second server and therefore no relay-only 426 response.
+    relayPort = uiPort;
+    relayUrl = `ws://${host}:${uiPort}/`;
+  } else {
+    const requestedRelayPort = options.relayPort ?? options.defaultRelayPort ?? 8787;
+    relayServer = createServer((_req, res) => {
+      const body = JSON.stringify({
+        error: "upgrade required",
+        message: `${options.appName}: this port speaks WebSocket only. Open the UI at ${uiUrl}`,
+        uiUrl,
+      });
+      res.writeHead(426, {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        connection: "close",
+      });
+      res.end(body);
+    });
+
+    try {
+      relayPort = await listen(relayServer, requestedRelayPort, host);
+    } catch (error) {
+      await closeServer(uiServer);
+      throw error;
+    }
+    relayUrl = `ws://${host}:${relayPort}/`;
+  }
+
+  const upgradeServer = relayServer ?? uiServer;
+
+  upgradeServer.on("upgrade", (req, socket, head) => {
     void (async () => {
       let decision: unknown;
       try {
@@ -301,6 +344,25 @@ export async function createLoopbackHost(options: LoopbackHostOptions): Promise<
 
   wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
     const context = contexts.get(ws);
+    let closeNotified = false;
+    ws.on("close", (code: number, reason: Buffer) => {
+      // `terminate()` also emits `close`; guard so cleanup runs exactly once.
+      if (closeNotified) return;
+      closeNotified = true;
+      const info: WsCloseInfo = {
+        context,
+        req,
+        code,
+        reason: reason && reason.length > 0 ? reason.toString("utf8") : "",
+      };
+      try {
+        void Promise.resolve(options.onWsClose?.(info)).catch((error: unknown) => {
+          log(`${options.appName}: onWsClose failed: ${String(error)}`);
+        });
+      } catch (error) {
+        log(`${options.appName}: onWsClose failed: ${String(error)}`);
+      }
+    });
     ws.on("message", (raw: Buffer | ArrayBuffer | Buffer[], isBinary: boolean) => {
       const bytes = frameBytes(raw);
       if (bytes > maxFrameBytes) {
@@ -379,5 +441,5 @@ export function resolveUiFile(uiDir: string, pathname: string): string | null {
   const base = resolve(uiDir);
   const relative = normalized === "/" ? "index.html" : normalized.replace(/^\/+/, "");
   const file = resolve(join(base, relative));
-  return file === base || file.startsWith(`${base}/`) ? file : null;
+  return isPathWithin(base, file) ? file : null;
 }
