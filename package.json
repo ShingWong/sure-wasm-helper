@@ -1,0 +1,70 @@
+{
+  "name": "@shing.wong/sure-wasm-helper",
+  "version": "0.1.0",
+  "description": "Generic WASM reactor host, loopback UI/WebSocket host, WASI socket adapter, SEA packager, self-updater and cold-start bench",
+  "type": "module",
+  "license": "MIT",
+  "private": false,
+  "engines": {
+    "node": ">=22"
+  },
+  "files": [
+    "dist",
+    "bin"
+  ],
+  "exports": {
+    "./wasm-loader": {
+      "types": "./dist/wasm-loader.d.ts",
+      "import": "./dist/wasm-loader.js",
+      "default": "./dist/wasm-loader.js"
+    },
+    "./loopback-host": {
+      "types": "./dist/loopback-host.d.ts",
+      "import": "./dist/loopback-host.js",
+      "default": "./dist/loopback-host.js"
+    },
+    "./wasi-socket": {
+      "types": "./dist/wasi-socket.d.ts",
+      "import": "./dist/wasi-socket.js",
+      "default": "./dist/wasi-socket.js"
+    },
+    "./updater": {
+      "types": "./dist/updater.d.ts",
+      "import": "./dist/updater.js",
+      "default": "./dist/updater.js"
+    },
+    "./packager": {
+      "types": "./dist/packager.d.ts",
+      "import": "./dist/packager.js",
+      "default": "./dist/packager.js"
+    },
+    "./bench-cold": {
+      "types": "./dist/bench-cold.d.ts",
+      "import": "./dist/bench-cold.js",
+      "default": "./dist/bench-cold.js"
+    }
+  },
+  "bin": {
+    "sure-pack": "./bin/sure-pack.mjs"
+  },
+  "scripts": {
+    "prepare": "npm run build",
+    "build": "tsc -p tsconfig.json",
+    "pretest": "npm run build",
+    "test": "node --test test/*.test.mjs",
+    "verify:docs": "node scripts/verify-docs.mjs",
+    "verify": "npm run build && node --test test/*.test.mjs && npm run verify:docs",
+    "build:fixtures": "node scripts/build-synthetic-core.mjs"
+  },
+  "dependencies": {
+    "ws": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "@types/ws": "^8.18.2",
+    "esbuild": "^0.28.2",
+    "postject": "^1.0.0-alpha.6",
+    "typescript": "5.9.3",
+    "wabt": "^1.0.39"
+  }
+}

@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: MIT
+# Project Sure
+name: Security gate
+
+# Central gate: public structural rules from sure-ci-gate, private filter terms
+# from sure-master. Pinned by SHA so neither can change silently.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    uses: ShingWong/sure-ci-gate/.github/workflows/security-gate.yml@2d4e04655f4891ca44d2da9495a7347aed59fe17
+    with:
+      gate-ref: 2d4e04655f4891ca44d2da9495a7347aed59fe17
+      history: true
+    secrets:
+      # Optional: without it, only the public structural rules run.
+      denylist-token: ${{ secrets.SURE_SECURITY_TOKEN }}

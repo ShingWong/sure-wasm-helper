@@ -1,0 +1,35 @@
+# Session state
+
+Phase: foundation
+Status: in progress
+
+## Milestones
+
+- [x] Foundation: package metadata, MIT licence, docs skeleton, CI gate,
+      pre-commit hook, docs verifier.
+- [ ] Core modules: wasm loader + adapter seam, loopback host, WASI socket,
+      updater, packager, cold-start bench.
+- [ ] Fixtures and tests.
+- [ ] Full `npm run verify` on Node 22.
+
+## Decisions
+
+- Package is zero-domain: no mail/IMAP/SMTP/MIME concepts anywhere.
+- Default ABI is `sure_*` v1; a `CoreAbiAdapter` seam lets downstream products
+  keep a domain ABI (`sm_*`/`op_*`) without renaming exports.
+- Exactly one runtime dependency: `ws`. Everything else is dev-only.
+- Node 22 SEA is the packaging mechanism; `postject` + `esbuild` are dev deps.
+- Loopback servers bind `127.0.0.1` by default; overriding is an explicit risk.
+- Self-update swaps by rename and leaves `<target>.old` for rollback.
+- WASI sockets shell out to wasmtime; no native addon.
+- Docs currency is enforced by `scripts/verify-docs.mjs`.
+
+## Tests run
+
+- None yet (foundation phase).
+
+## Open risks
+
+- Cold-start budget is 350 ms median on this machine; it will be measured
+  honestly and never silently raised.
+- SEA is experimental in Node 22; the packaged binary pins the build Node.

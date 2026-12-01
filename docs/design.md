@@ -1,0 +1,133 @@
+# Design and decision record
+
+This file records decisions that are not obvious from the code. Each ADR states
+context, decision, and the honest cost. Product applications consume this
+package, so changes here are API changes.
+
+## ADR-001 — A generic ABI plus an adapter seam
+
+**Context.** The helper was extracted from a product whose core exports a
+domain-specific `sm_*` C ABI and keeps a long-lived op reactor. Other products
+should not be forced to rename exports, and this package must not know what the
+domain is.
+
+**Decision.** Ship a default `sureAbi` implementing the documented `sure_*`
+ABI v1, and accept an optional `CoreAbiAdapter` (`version`, `init`, `drain`,
+`feed`, optional `until`). The loader owns instantiation, memory-safe string
+reads, the await-onEffect loop and the step guard. Adapters translate names
+only: no host I/O and no domain logic.
+
+**Cost.** Two code paths (built-in and adapter) must stay in sync on error
+semantics. The default path has a memory scratch convention that adapter
+authors do not get for free; adapters receive the raw instance and may use
+their own calling convention. Tests cover both paths.
+
+## ADR-002 — One process, two loopback ports
+
+**Context.** A browser UI needs a static origin with cross-origin isolation,
+and a browser cannot open raw sockets. The UI therefore needs a same-machine
+WebSocket relay. Mixing both on one port makes the relay URL and the UI URL
+ambiguous, and a plain browser navigation to the relay should not look like a
+protocol error.
+
+**Decision.** `createLoopbackHost` starts two HTTP servers on `127.0.0.1`:
+`port` (default 8788) for static files with `index.html` fallback and
+`cross-origin-opener-policy: same-origin` /
+`cross-origin-embedder-policy: require-corp`; and `relayPort` (default 8787)
+for WebSocket upgrades. A plain GET to the relay returns **426 Upgrade
+Required** with a body naming the UI URL. Both support ephemeral port `0` and
+the host resolves only after both listen. `noOpen` disables the best-effort
+browser launch.
+
+**Risk.** Binding anywhere except loopback exposes an unauthenticated static
+server and WebSocket relay to the network. The default is `127.0.0.1`; the
+caller may override `host` explicitly, and must then own authentication and
+firewall policy. The helper does not add auth.
+
+## ADR-003 — Single-file binaries through Node SEA
+
+**Context.** Node 22 ships a Single Executable Application mechanism. A
+product wants one downloadable file per platform without native code.
+
+**Decision.** `sure-pack` (and `packageApp`) bundles the entry with esbuild to
+CJS (`platform: node`, `target: node22`), injects a prelude that only runs when
+`require("node:sea").isSea()`, embeds UI and core assets, runs
+`node --experimental-sea-config`, copies `process.execPath`, injects the blob
+with `postject`, and chmods the result. The prelude hashes UI files, the core
+and the entry bundle, extracts assets atomically to
+`<cache>/<app>/ui-<hash>`, and sets `SURE_APP_UI_DIR`, `SURE_APP_CORE_WASM`
+and `SURE_APP_BUILD` (names overridable). With no CLI arguments and
+`--no-args-args` configured it rewrites `process.argv` and opens the browser
+unless `--no-open` is present. Otherwise it passes through untouched.
+
+**Cost.** SEA is an experimental Node feature; the build pins the running Node
+version because the binary is a copy of it. The prelude is a string in the
+packager, so it is tested through the real packaged binary (cold-start test),
+not by importing it. Sourcemaps are excluded from assets.
+
+## ADR-004 — Self-update by rename, never by overwriting a running image
+
+**Context.** A process cannot reliably overwrite its own executable on Windows,
+and replacing a file while it is executing is unsafe everywhere.
+
+**Decision.** `apply()` downloads and verifies the new payload, then spawns it
+detached as `apply-update <pid> <target> --relaunch <args...>`. The helper
+waits for the old pid to exit, copies itself (the downloaded verified helper)
+to `<target>.new`, renames the target to `<target>.old`, renames `.new` into
+place, and chmods it. Any failure restores `.old`. `apply()` refuses with
+`E_UPDATE_SOURCE_CHECKOUT` when the running executable is `node`/`node.exe`;
+replacing Node itself is never the intent. Manifests are compared by `build`
+when present, else `version`, and downloads are hashed while streaming and
+verified against SHA-256.
+
+**Cost.** After an update, `<target>.old` remains on disk until the next update
+or manual cleanup; that is deliberate rollback material. The wait is bounded
+(`waitMs`, default 60 s) so a stuck old process produces a clear error rather
+than an orphan. Relaunch arguments should be the user's original arguments, not
+a launcher's rewritten argv; products record those separately.
+
+## ADR-005 — WASI sockets by shelling out
+
+**Context.** Node's WASI implementation has no socket API. A WASI 0.2
+`wasi-socket-server` component needs a runtime that does.
+
+**Decision.** `WasiSocketPort` spawns `wasmtime run -S cli=y -S tcp=y
+-S allow-ip-name-lookup=y -S inherit-network=y` (plus `-S tls=y` when asked)
+with the component and `connect`/`listen` arguments. It is portable because
+there is no native addon; `spawnImpl` is injectable for tests. `available()`
+checks the runtime and component file. Missing prerequisites reject with
+`E_WASI_SOCKET_UNAVAILABLE`.
+
+**Honest limits.** TLS support depends on the installed wasmtime version and
+the component build; this package passes the flag but does not verify the
+handshake. The adapter is a process-per-connection convenience, not a
+multiplexed server. The `listen` path streams stdout lines; binary framing is
+the component's responsibility, not this adapter's.
+
+## ADR-006 — Documentation and errors are gated
+
+**Context.** Extracted helpers drift: the code changes, the ABI table does not,
+and consumers discover the mismatch at runtime.
+
+**Decision.** `scripts/verify-docs.mjs` (Node built-ins only) fails when a
+`docs/*.md` other than `index.md` is not linked from `index.md`. With
+`--base <ref>` it fails when `src/` or `package.json` changed without a
+matching change to the mapped contract document:
+
+| Change | Required document |
+|--------|-------------------|
+| `src/wasm-loader.ts` | `docs/abi.md` |
+| `src/loopback-host.ts` | `docs/design.md` |
+| `src/wasi-socket.ts` | `docs/design.md`, `docs/errors.md` |
+| `src/updater.ts`, `src/apply-update-cli.ts` | `docs/design.md`, `docs/errors.md` |
+| `src/packager.ts`, `bin/sure-pack.mjs` | `docs/design.md` |
+| `src/bench-cold.ts` | `docs/design.md`, `docs/errors.md` |
+| `package.json` | `docs/design.md` |
+| any other `src/**` | `docs/design.md` |
+
+Every public error carries `E_*` and is listed in `docs/errors.md`. CLIs exit
+non-zero and print the code and message; library callers may inspect `.code`.
+
+**Cost.** A pure refactor under `src/` requires touching `docs/design.md`,
+even when behaviour is unchanged. That is accepted: the document records the
+current design, not only deltas.

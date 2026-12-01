@@ -1,0 +1,8 @@
+node_modules/
+dist/
+*.tsbuildinfo
+.DS_Store
+fixtures/.sea/
+fixtures/synthetic-app/dist/
+test/.tmp/
+*.log

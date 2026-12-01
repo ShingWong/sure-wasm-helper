@@ -1,0 +1,74 @@
+# Error codes
+
+Every error crossing the public API is an `Error` with a stable `.code` string.
+Codes are never reused for a different meaning. A CLI prints
+`<code>: <message>` on stderr and exits with status 1; success exits 0. Library
+callers decide whether to throw or return a result — `updater` returns
+`{ ok: false, code, error }` for expected operational failures, while
+`mountWasmCore` throws.
+
+## WASM loader (`wasm-loader`)
+
+| Code | When | Effect |
+|------|------|--------|
+| `E_WASM_ABI_MISMATCH` | `sure_abi_version` (or `abi.version`) is missing, throws, or does not equal `expectedAbi` | Throws before `init`; nothing is executed |
+| `E_WASM_INIT_FAILED` | `sure_init` / `abi.init` returned non-zero | Throws; handle is not returned |
+| `E_WASM_MEMORY` | A pointer/length is out of bounds, or the module has no usable `memory` | Throws; no partial decode |
+| `E_WASM_EFFECT_INVALID` | Effect JSON is not valid JSON, not an array, or an entry has no string `kind` | Throws; drive stops |
+| `E_WASM_DRIVE_LIMIT` | More than `maxSteps` drain rounds without going idle | Throws; guards an infinite reactor |
+
+`feed()` returns the raw module return code; it does not throw for a non-zero
+`feed` result. `close()` is idempotent.
+
+## WASI socket adapter (`wasi-socket`)
+
+| Code | When | Effect |
+|------|------|--------|
+| `E_WASI_SOCKET_UNAVAILABLE` | Runtime or component file is missing | Rejects `connect`/`listen` before spawning |
+| `E_WASI_SOCKET_TIMEOUT` | `connect` exceeded `timeoutMs` | Kills the child and rejects |
+| `E_WASI_SOCKET_FAILED` | Spawn error, non-zero exit, or missing output | Rejects with stderr in the message |
+
+## Updater (`updater`)
+
+| Code | When | Effect |
+|------|------|--------|
+| `E_UPDATE_SOURCE_CHECKOUT` | Running executable is `node`/`node.exe` (source run) | `apply()` returns `{ ok: false, code, error }`; no download |
+| `E_UPDATE_MANIFEST` | Manifest fetch, HTTP status, JSON, or shape is invalid | `check()`/`download()` return `{ ok: false, code, error }` |
+| `E_UPDATE_DOWNLOAD` | Asset fetch failed or wrote zero bytes | Partial file is removed |
+| `E_UPDATE_CHECKSUM` | Streaming SHA-256 differs from the manifest | File is deleted; target untouched |
+| `E_UPDATE_WAIT_TIMEOUT` | Old pid did not exit within `waitMs` | Swap is not attempted |
+| `E_UPDATE_SWAP` | Copy/rename/chmod of the running image failed | `.old` is restored; target remains usable |
+
+`applyUpdateSwap` returns `{ ok: true, backup }` or throws an error carrying one
+of the two swap codes above. `runApplyUpdateCli` catches, prints and exits 1.
+
+## Packager (`packager`, `sure-pack`)
+
+| Code | When | Effect |
+|------|------|--------|
+| `E_PACKAGE_INPUT` | Missing `--app`/`--entry`/`--ui-dir`/`--core`/`--out`, or an input file does not exist | CLI exits 1 before building |
+| `E_PACKAGE_BUILD` | esbuild, `node --experimental-sea-config` or `postject` failed | CLI exits 1; partial output is left out of `dist` |
+
+## Cold-start bench (`bench-cold`)
+
+| Code | When | Effect |
+|------|------|--------|
+| `E_COLD_START_TIMEOUT` | No HTTP 200 before `timeoutMs` | Kills the child, then throws |
+| `E_COLD_START_PARSE` | No bind URL/port could be parsed from output | Kills the child, then throws |
+| `E_COLD_START_BUDGET` | Median of `runs` exceeds `budgetMs` | Throws after printing the table |
+
+## Documentation gate (`scripts/verify-docs.mjs`)
+
+The gate is not a library and defines no `E_*` code. It prints the offending
+file and exits 1:
+
+- an unlinked `docs/*.md`;
+- with `--base <ref>`, a source/package change without the mapped contract
+  document (see `docs/design.md`, ADR-006).
+
+## Loopback host
+
+`createLoopbackHost` has no bespoke `E_*` codes. Listen failures reject with
+the underlying Node error (for example `EADDRINUSE`); a missing `uiDir` is a
+logged warning, not a failure, so the relay and product endpoints can still
+start (the static server then returns 404 for files).

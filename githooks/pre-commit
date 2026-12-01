@@ -1,0 +1,10 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Fast pre-commit gate: docs currency plus the loader and docs tests.
+set -eu
+
+cd "$(git rev-parse --show-toplevel)"
+
+npm run verify:docs
+npm run build
+node --test test/wasm-loader.test.mjs test/docs.test.mjs
