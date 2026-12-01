@@ -66,5 +66,13 @@
     "postject": "^1.0.0-alpha.6",
     "typescript": "5.9.3",
     "wabt": "^1.0.39"
-  }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ShingWong/sure-wasm-helper.git"
+  },
+  "bugs": {
+    "url": "https://github.com/ShingWong/sure-wasm-helper/issues"
+  },
+  "homepage": "https://github.com/ShingWong/sure-wasm-helper#readme"
 }

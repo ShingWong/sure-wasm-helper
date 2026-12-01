@@ -216,6 +216,46 @@ test("adapter until() false stops drive before the step guard", async () => {
   handle.close();
 });
 
+test("custom instantiate can supply a domain wrapper (asc-style)", async () => {
+  let drained = false;
+  const facade = {
+    exports: {
+      version: () => "0.8.0",
+      init: () => 0,
+      effects: () => {
+        if (drained) return "[]";
+        drained = true;
+        return '[{"kind":"echo","data":{"msg":"via-facade"}}]';
+      },
+      feed: () => 0,
+    },
+  };
+  let fed;
+  const facadeAbi = {
+    name: "facade-test",
+    version: (instance) => instance.exports.version(),
+    init: (instance) => instance.exports.init(),
+    drain: (instance) => JSON.parse(instance.exports.effects()),
+    feed: (instance, feedback) => {
+      fed = feedback;
+      return instance.exports.feed();
+    },
+  };
+
+  const handle = await mountWasmCore({
+    wasmBytes: synthetic,
+    instantiate: async () => facade,
+    abi: facadeAbi,
+    expectedAbi: "0.8.0",
+    onEffect: (effect) => ({ ok: true, saw: effect.data }),
+  });
+  assert.equal(handle.instance, facade);
+  assert.equal(handle.abiVersion, "0.8.0");
+  assert.equal(await handle.drive(), 1);
+  assert.deepEqual(fed, { kind: "echo", data: { ok: true, saw: { msg: "via-facade" } } });
+  handle.close();
+});
+
 test("feed after close throws E_WASM_CLOSED", async () => {
   const handle = await mountWasmCore({ wasmBytes: synthetic, onEffect: () => ({}) });
   handle.close();

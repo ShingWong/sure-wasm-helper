@@ -132,7 +132,8 @@ test("missing ui directory warns but still starts the relay", async (t) => {
 
 test("the static path helper refuses traversal", async () => {
   const { resolveUiFile } = await import("../dist/loopback-host.js");
-  assert.equal(resolveUiFile("/data/ui", "/index.html"), "/data/ui/index.html");
-  assert.equal(resolveUiFile("/data/ui", "/../secret"), null);
-  assert.equal(resolveUiFile("/data/ui", "/a/../../secret"), null);
+  const base = join(tmpdir(), "ui-fixture");
+  assert.equal(resolveUiFile(base, "/index.html"), join(base, "index.html"));
+  assert.equal(resolveUiFile(base, "/../secret"), null);
+  assert.equal(resolveUiFile(base, "/a/../../secret"), null);
 });

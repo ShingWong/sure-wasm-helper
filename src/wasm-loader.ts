@@ -25,25 +25,33 @@ export interface AdapterFeedback {
  * module and returns plain JSON values. `drain` must return an empty array when
  * the module is idle, and `feed` receives the result of `onEffect`.
  */
-export interface CoreAbiAdapter {
+export interface CoreAbiAdapter<TInstance = WebAssembly.Instance> {
   name: string;
-  version(instance: WebAssembly.Instance): number | string;
-  init(instance: WebAssembly.Instance, config?: unknown): number;
-  drain(instance: WebAssembly.Instance): Effect[];
-  feed(instance: WebAssembly.Instance, feedback: AdapterFeedback): number;
+  version(instance: TInstance): number | string;
+  init(instance: TInstance, config?: unknown): number;
+  drain(instance: TInstance): Effect[];
+  feed(instance: TInstance, feedback: AdapterFeedback): number;
   /** Called after each drain+execute round; return false to stop drive(). */
-  until?(instance: WebAssembly.Instance): boolean;
+  until?(instance: TInstance): boolean;
 }
 
-export interface MountWasmCoreOptions {
-  wasmBytes: BufferSource | WebAssembly.Module;
+export interface MountWasmCoreOptions<TInstance = WebAssembly.Instance> {
+  /** Bytes or a compiled module. Omit only when `instance` is supplied. */
+  wasmBytes?: BufferSource | WebAssembly.Module;
+  /** A pre-instantiated domain wrapper (for example an asc binding object). */
+  instance?: TInstance;
+  /**
+   * Custom instantiation hook. Receives the compiled module and the `sure`
+   * import object; use this for bindings that adapt names and strings (asc).
+   */
+  instantiate?: (module: WebAssembly.Module, imports: WebAssembly.Imports) => Promise<TInstance>;
   /** Optional host imports, passed to the module as the `sure` namespace. */
   ports?: Record<string, unknown>;
   onEffect: (effect: Effect) => unknown | Promise<unknown>;
   /** Expected ABI version. Defaults to 1 for sureAbi; unset for custom adapters. */
   expectedAbi?: number | string;
   /** Domain adapter. Defaults to `sureAbi`. */
-  abi?: CoreAbiAdapter;
+  abi?: CoreAbiAdapter<TInstance>;
   /** JSON-serialisable config passed to init. Defaults to `{}`. */
   config?: unknown;
   /** Maximum drain rounds per drive(). Defaults to 1000. */
@@ -51,7 +59,7 @@ export interface MountWasmCoreOptions {
   onLog?: (level: string, message: string) => void;
 }
 
-export interface CoreHandle {
+export interface CoreHandle<TInstance = WebAssembly.Instance> {
   abiVersion: number | string;
   /** Run the reactor until idle, `until` returns false, or the guard trips. */
   drive(): Promise<number>;
@@ -59,7 +67,7 @@ export interface CoreHandle {
   feed(kind: string, data: unknown, id?: string | number): number;
   close(): void;
   /** The raw instance, for a domain's own exports after the handshake. */
-  instance: WebAssembly.Instance;
+  instance: TInstance;
 }
 
 /** A public helper error with a stable `.code`. */
@@ -176,7 +184,7 @@ function checkFeedCode(code: unknown, name: string): number {
 }
 
 /** The built-in `sure_*` ABI v1 adapter. */
-export const sureAbi: CoreAbiAdapter = {
+export const sureAbi: CoreAbiAdapter<WebAssembly.Instance> = {
   name: "sure-v1",
 
   version(instance) {
@@ -246,8 +254,10 @@ async function compile(wasmBytes: BufferSource | WebAssembly.Module): Promise<We
  * defaults to 1. With an adapter, the version is checked only when
  * `expectedAbi` is supplied.
  */
-export async function mountWasmCore(options: MountWasmCoreOptions): Promise<CoreHandle> {
-  const abi = options.abi ?? sureAbi;
+export async function mountWasmCore<TInstance = WebAssembly.Instance>(
+  options: MountWasmCoreOptions<TInstance>,
+): Promise<CoreHandle<TInstance>> {
+  const abi = (options.abi ?? sureAbi) as unknown as CoreAbiAdapter<TInstance>;
   const expectedAbi =
     options.expectedAbi !== undefined ? options.expectedAbi : options.abi === undefined ? 1 : undefined;
   const maxSteps = options.maxSteps ?? 1000;
@@ -259,13 +269,22 @@ export async function mountWasmCore(options: MountWasmCoreOptions): Promise<Core
   }
 
   const log = options.onLog ?? ((): void => {});
-  const module = await compile(options.wasmBytes);
   const imports = { sure: options.ports ?? {} } as unknown as WebAssembly.Imports;
-  let instance: WebAssembly.Instance;
-  try {
-    instance = await WebAssembly.instantiate(module, imports);
-  } catch (error) {
-    fail("E_WASM_ABI_MISMATCH", `could not instantiate wasm module: ${String(error)}`, error);
+  let instance: TInstance;
+  if (options.instance !== undefined) {
+    instance = options.instance;
+  } else if (options.wasmBytes === undefined) {
+    throw new TypeError("mountWasmCore needs wasmBytes or instance");
+  } else {
+    const module = await compile(options.wasmBytes);
+    try {
+      instance =
+        options.instantiate !== undefined
+          ? await options.instantiate(module, imports)
+          : (await WebAssembly.instantiate(module, imports)) as TInstance;
+    } catch (error) {
+      fail("E_WASM_ABI_MISMATCH", `could not instantiate wasm module: ${String(error)}`, error);
+    }
   }
 
   let abiVersion: number | string;

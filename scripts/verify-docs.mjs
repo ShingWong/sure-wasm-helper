@@ -21,7 +21,6 @@ const REQUIRED_DOCS = new Map([
   ["src/loopback-host.ts", ["docs/design.md"]],
   ["src/wasi-socket.ts", ["docs/design.md", "docs/errors.md"]],
   ["src/updater.ts", ["docs/design.md", "docs/errors.md"]],
-  ["src/apply-update-cli.ts", ["docs/design.md", "docs/errors.md"]],
   ["src/packager.ts", ["docs/design.md"]],
   ["src/bench-cold.ts", ["docs/design.md", "docs/errors.md"]],
   ["bin/sure-pack.mjs", ["docs/design.md"]],

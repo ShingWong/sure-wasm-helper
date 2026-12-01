@@ -60,8 +60,9 @@ and `SURE_APP_BUILD` (names overridable). With no CLI arguments and
 `--no-args-args` configured it rewrites `process.argv` and opens the browser
 unless `--no-open` is present. Otherwise it passes through untouched. In every
 SEA run it records the caller's original arguments in
-`SURE_APP_LAUNCH_ARGS` so an update relaunch does not pin the new build to the
-rewritten `--ui-dir` of the old one.
+`SURE_APP_LAUNCH_ARGS` (overridable, e.g. `--env-launch SURE_MAIL_LAUNCH_ARGS`)
+so an update relaunch does not pin the new build to the rewritten `--ui-dir`
+of the old one.
 
 **Cost.** SEA is an experimental Node feature; the build pins the running Node
 version because the binary is a copy of it. The prelude is a string in the
@@ -80,8 +81,9 @@ to `<target>.new`, renames the target to `<target>.old`, renames `.new` into
 place, and chmods it. Any failure restores `.old`. `apply()` refuses with
 `E_UPDATE_SOURCE_CHECKOUT` when the running executable is `node`/`node.exe`;
 replacing Node itself is never the intent. Manifests are compared by `build`
-when present, else `version`, and downloads are hashed while streaming and
-verified against SHA-256.
+when present, else `version`; when both the running build and the asset carry a
+`builtAt` timestamp, a newer local build is not downgraded. Downloads are hashed
+while streaming and verified against SHA-256.
 
 **Cost.** After an update, `<target>.old` remains on disk until the next update
 or manual cleanup; that is deliberate rollback material. The wait is bounded
@@ -122,7 +124,7 @@ matching change to the mapped contract document:
 | `src/wasm-loader.ts` | `docs/abi.md` |
 | `src/loopback-host.ts` | `docs/design.md` |
 | `src/wasi-socket.ts` | `docs/design.md`, `docs/errors.md` |
-| `src/updater.ts`, `src/apply-update-cli.ts` | `docs/design.md`, `docs/errors.md` |
+| `src/updater.ts` | `docs/design.md`, `docs/errors.md` |
 | `src/packager.ts`, `bin/sure-pack.mjs` | `docs/design.md` |
 | `src/bench-cold.ts` | `docs/design.md`, `docs/errors.md` |
 | `package.json` | `docs/design.md` |

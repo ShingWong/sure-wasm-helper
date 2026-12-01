@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: MIT
+# Project Sure
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: build, test, docs, package surface
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+
+      # npm ci proves the committed lockfile is reproducible.
+      - name: Install
+        run: npm ci
+
+      # Builds TypeScript, runs the reactor/loopback/updater/packager/
+      # cold-start suites, then the documentation link/currency gate.
+      - name: Verify
+        run: npm run verify
+
+      # The published surface is what consumers actually get: dist + bin.
+      - name: Check the packed surface
+        run: npm pack --dry-run
+
+      # A packaged binary must not depend on this checkout or node_modules.
+      - name: Standalone packaged binary
+        run: |
+          mkdir -p "$RUNNER_TEMP/standalone"
+          cp test/.tmp/sure-synthetic "$RUNNER_TEMP/standalone/"
+          cd "$RUNNER_TEMP/standalone"
+          ./sure-synthetic --version
+          XDG_CACHE_HOME="$RUNNER_TEMP/cache" ./sure-synthetic --no-open --port 0 > out.log 2>&1 &
+          pid=$!
+          for i in $(seq 1 40); do
+            grep -q "127.0.0.1:" out.log && break
+            sleep 0.25
+          done
+          url="$(grep -o 'http://127.0.0.1:[0-9]*' out.log | head -1)"
+          test -n "$url"
+          curl -sf "$url/" | grep -q "synthetic"
+          curl -sfI "$url/core.wasm" | grep -qi "content-type: application/wasm"
+          kill "$pid"

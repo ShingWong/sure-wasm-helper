@@ -17,10 +17,13 @@ export interface UpdateAsset {
   url: string;
   sha256: string;
   size?: number;
+  /** ISO timestamp of the published build, used to avoid downgrades. */
+  builtAt?: string;
 }
 
 export interface UpdateManifest {
   version: string;
+  released?: string;
   assets: Record<string, UpdateAsset>;
 }
 
@@ -31,11 +34,15 @@ export interface SelfUpdaterOptions {
   manifestUrl: string;
   currentVersion: string;
   currentBuild: string;
+  /** ISO timestamp of the running build, when the packager recorded one. */
+  currentBuiltAt?: string;
   downloadsDir?: string;
   fetchImpl?: FetchLike;
   env?: NodeJS.ProcessEnv;
   platform?: string;
   execPath?: string;
+  /** Environment variable that carries the original argv. */
+  launchEnv?: string;
   /** Arguments used when relaunching after a swap. Defaults to argv/env. */
   relaunchArgs?: string[];
 }
@@ -48,6 +55,8 @@ export interface UpdateCheckResult {
   asset: UpdateAsset | null;
   code?: string;
   error?: string;
+  /** Human-readable reason when no update is offered. */
+  reason?: string;
 }
 
 export interface UpdateDownloadResult {
@@ -101,16 +110,23 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function storedRelaunchArgs(env: NodeJS.ProcessEnv, fallback: string[]): string[] {
-  const raw = env["SURE_APP_LAUNCH_ARGS"] ?? env["SURE_LAUNCH_ARGS"];
-  if (typeof raw === "string" && raw.length > 0) {
-    try {
-      const parsed: unknown = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.every((item) => typeof item === "string")) {
-        return parsed as string[];
+function storedRelaunchArgs(env: NodeJS.ProcessEnv, fallback: string[], launchEnv?: string): string[] {
+  const candidates = [
+    ...(launchEnv ? [launchEnv] : []),
+    "SURE_APP_LAUNCH_ARGS",
+    "SURE_LAUNCH_ARGS",
+  ];
+  for (const name of candidates) {
+    const raw = env[name];
+    if (typeof raw === "string" && raw.length > 0) {
+      try {
+        const parsed: unknown = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.every((item) => typeof item === "string")) {
+          return parsed as string[];
+        }
+      } catch {
+        // A malformed stash must not block an update; try the next name.
       }
-    } catch {
-      // A malformed stash must not block an update; use argv.
     }
   }
   return fallback;
@@ -181,6 +197,21 @@ export class SelfUpdater {
       const hasBuild = typeof asset.build === "string" && asset.build.length > 0;
       const latest = hasBuild ? String(asset.build) : manifest.version;
       const base = hasBuild ? this.options.currentBuild : this.options.currentVersion;
+      const currentBuiltAt = this.options.currentBuiltAt;
+      if (currentBuiltAt && asset.builtAt) {
+        const currentMs = Date.parse(currentBuiltAt);
+        const publishedMs = Date.parse(asset.builtAt);
+        if (Number.isFinite(currentMs) && Number.isFinite(publishedMs) && currentMs > publishedMs) {
+          return {
+            ok: true,
+            current,
+            latest,
+            updateAvailable: false,
+            asset,
+            reason: "the local build is newer than the published release",
+          };
+        }
+      }
       return {
         ok: true,
         current,
@@ -311,14 +342,15 @@ export class SelfUpdater {
         error: downloaded.error ?? "download failed",
       };
     }
-    const relaunch = this.options.relaunchArgs ?? storedRelaunchArgs(this.env, process.argv.slice(2));
+    const relaunch = this.options.relaunchArgs ?? storedRelaunchArgs(this.env, process.argv.slice(2), this.options.launchEnv);
     try {
-      const child = spawn(
-        downloaded.path,
-        ["apply-update", String(process.pid), this.execPath, "--relaunch", ...relaunch],
-        { detached: true, stdio: "ignore" },
-      );
-      child.unref();
+      await spawnDetached(downloaded.path, [
+        "apply-update",
+        String(process.pid),
+        this.execPath,
+        "--relaunch",
+        ...relaunch,
+      ]);
     } catch (error) {
       return { ok: false, code: "E_UPDATE_APPLY", error: messageOf(error) };
     }
@@ -338,6 +370,31 @@ export function createSelfUpdater(options: SelfUpdaterOptions): SelfUpdater {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((done) => setTimeout(done, ms));
+}
+
+/** Spawn a detached child and wait for the OS to accept it (or fail). */
+function spawnDetached(command: string, args: string[], cwd?: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { detached: true, stdio: "ignore", cwd });
+    let settled = false;
+    const finish = (error?: Error): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      child.off("spawn", onSpawn);
+      child.off("error", onError);
+      if (error) reject(error);
+      else {
+        child.unref();
+        resolve();
+      }
+    };
+    const onSpawn = (): void => finish();
+    const onError = (error: Error): void => finish(error);
+    const timer = setTimeout(() => finish(), 1500);
+    child.once("spawn", onSpawn);
+    child.once("error", onError);
+  });
 }
 
 function pidAlive(pid: number): boolean {
@@ -366,7 +423,7 @@ export async function applyUpdateSwap(options: ApplyUpdateSwapOptions): Promise<
   const next = `${target}.new`;
 
   if (!Number.isInteger(options.pid) || options.pid <= 0) {
-    throw new HelperError("E_UPDATE_WAIT_TIMEOUT", `invalid pid ${String(options.pid)}`);
+    throw new HelperError("E_UPDATE_INVALID_PID", `invalid pid ${String(options.pid)}`);
   }
   const started = Date.now();
   while (pidAlive(options.pid)) {
@@ -432,8 +489,7 @@ export async function runApplyUpdateCli(
     return 1;
   }
   try {
-    const child = spawn(target, relaunchArgs, { detached: true, stdio: "ignore", cwd: process.cwd() });
-    child.unref();
+    await spawnDetached(target, relaunchArgs, process.cwd());
   } catch (error) {
     console.error(`E_UPDATE_APPLY: could not relaunch ${target}: ${messageOf(error)}`);
     return 1;

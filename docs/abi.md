@@ -94,27 +94,29 @@ export interface Effect {
   id?: string | number;
 }
 
-export interface CoreAbiAdapter {
+export interface CoreAbiAdapter<TInstance = WebAssembly.Instance> {
   name: string;
-  version(instance: WebAssembly.Instance): number | string;
-  init(instance: WebAssembly.Instance, config?: unknown): number;
-  drain(instance: WebAssembly.Instance): Effect[];
+  version(instance: TInstance): number | string;
+  init(instance: TInstance, config?: unknown): number;
+  drain(instance: TInstance): Effect[];
   feed(
-    instance: WebAssembly.Instance,
+    instance: TInstance,
     feedback: { kind: string; data: unknown; id?: string | number },
   ): number;
   /** Optional: called after each drain+execute round; false stops drive(). */
-  until?(instance: WebAssembly.Instance): boolean;
+  until?(instance: TInstance): boolean;
 }
 
 mountWasmCore({
   wasmBytes,
   ports,
   onEffect,
-  expectedAbi?,  // defaults to 1 when abi is omitted
-  abi?,          // defaults to sureAbi
+  expectedAbi?,   // defaults to 1 when abi is omitted
+  abi?,           // defaults to sureAbi
   config?,
-  maxSteps?,     // defaults to 1000
+  maxSteps?,      // defaults to 1000
+  instance?,      // a pre-instantiated domain wrapper
+  instantiate?,   // (module, imports) => Promise<TInstance>
 });
 ```
 
@@ -131,6 +133,11 @@ Rules:
 - `drive()` calls `abi.drain`, awaits `onEffect` for every effect, calls
   `abi.feed`, then evaluates `abi.until?.(instance)`. `false` stops cleanly.
 - `maxSteps` counts **rounds**, not individual effects, and still applies.
+- `instantiate(module, imports)` lets a domain use generated bindings that
+  adapt strings and names (for example AssemblyScript's `instantiate`). The
+  adapter then receives that binding object, not a raw `WebAssembly.Instance`.
+  `instance` skips instantiation entirely when the caller already has one.
+  With neither, the loader calls `WebAssembly.instantiate` itself.
 - The returned handle exposes the raw `instance` so a domain can call its own
   exports after the handshake:
 

@@ -101,6 +101,48 @@ test("a bad SHA aborts and deletes the download", async (t) => {
   assert.equal(existsSync(join(downloads, "app.bin")), false);
 });
 
+test("a local build newer than the published release is not offered", async (t) => {
+  // A release manifest with a build date older than the local build.
+  const server = createServer((req, res) => {
+    if (req.url !== "/latest.json") return res.writeHead(404).end();
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(
+      JSON.stringify({
+        version: "0.1.0",
+        assets: {
+          [assetKey]: {
+            build: "older-build",
+            url: `http://127.0.0.1:${server.address().port}/app.bin`,
+            sha256: payloadSha,
+            size: payload.length,
+            builtAt: "2026-11-28T12:00:00.000Z",
+          },
+        },
+      }),
+    );
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => server.close());
+  const updater = createSelfUpdater({
+    appName: "example",
+    manifestUrl: `http://127.0.0.1:${server.address().port}/latest.json`,
+    currentVersion: "0.1.0",
+    currentBuild: "local-build",
+    currentBuiltAt: "2026-11-28T13:00:00.000Z",
+  });
+  const check = await updater.check();
+  assert.equal(check.ok, true);
+  assert.equal(check.updateAvailable, false);
+  assert.match(String(check.reason), /newer than the published release/);
+});
+
+test("an invalid pid fails with E_UPDATE_INVALID_PID", async () => {
+  await assert.rejects(
+    applyUpdateSwap({ pid: 0, target: "/tmp/never-used" }),
+    (error) => error.code === "E_UPDATE_INVALID_PID",
+  );
+});
+
 test("apply refuses to replace node itself with E_UPDATE_SOURCE_CHECKOUT", async () => {
   const updater = createSelfUpdater({
     appName: "example",

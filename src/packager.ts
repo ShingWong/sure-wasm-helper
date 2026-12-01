@@ -47,6 +47,8 @@ export interface PackageOptions {
   envCore?: string;
   envBuild?: string;
   envUi?: string;
+  /** Environment variable that carries the original argv for update relaunch. */
+  envLaunch?: string;
   log?: (message: string) => void;
 }
 
@@ -62,6 +64,7 @@ export interface PackagePlan {
   envCore: string;
   envBuild: string;
   envUi: string;
+  envLaunch: string;
   noArgsArgs: string[] | null;
   buildDate: string;
 }
@@ -168,6 +171,7 @@ export function resolvePackagePlan(options: PackageOptions): PackagePlan {
     envCore: options.envCore ?? "SURE_APP_CORE_WASM",
     envBuild: options.envBuild ?? "SURE_APP_BUILD",
     envUi: options.envUi ?? "SURE_APP_UI_DIR",
+    envLaunch: options.envLaunch ?? "SURE_APP_LAUNCH_ARGS",
     noArgsArgs,
     buildDate: new Date().toISOString(),
   };
@@ -237,6 +241,7 @@ function prelude(plan: PackagePlan, entryHash: string): string {
     envCore: plan.envCore,
     envBuild: plan.envBuild,
     envUi: plan.envUi,
+    envLaunch: plan.envLaunch,
     assetNames: plan.assetNames,
     entryHash,
     noArgsArgs: plan.noArgsArgs,
@@ -286,7 +291,7 @@ if (require("node:sea").isSea()) {
   process.env[CONFIG.envCore] = corePath;
 
   const args = process.argv.slice(2);
-  process.env.SURE_APP_LAUNCH_ARGS = JSON.stringify(args);
+  process.env[CONFIG.envLaunch] = JSON.stringify(args);
   if (args.length === 0 && CONFIG.noArgsArgs) {
     const rewritten = CONFIG.noArgsArgs.map((arg) => arg.split("{uiDir}").join(uiDir));
     process.argv = [process.argv[0], process.argv[1], ...rewritten];
@@ -476,6 +481,10 @@ export function parsePackageCli(argv: string[]): PackageOptions {
         options.envUi = takeValue(argv, index, flag);
         index += 1;
         break;
+      case "--env-launch":
+        options.envLaunch = takeValue(argv, index, flag);
+        index += 1;
+        break;
       case "--asset": {
         const pair = takeValue(argv, index, flag);
         const at = pair.indexOf("=");
@@ -504,7 +513,7 @@ export function parsePackageCli(argv: string[]): PackageOptions {
 
 const USAGE = `usage: sure-pack --app <name> --entry <file> --ui-dir <dir> --core <wasm> --out <file>
        [--asset name=path]... [--no-args-args "serve --ui"]
-       [--env-core NAME] [--env-build NAME] [--env-ui NAME]
+       [--env-core NAME] [--env-build NAME] [--env-ui NAME] [--env-launch NAME]
        [--config sure-pack.json]`;
 
 /** CLI entry point. Returns an exit code; never calls process.exit. */

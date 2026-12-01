@@ -93,7 +93,9 @@ npx sure-pack \
 The produced binary is a Node SEA image. On first run it extracts `ui/*` and
 `core/core.wasm` to a content-addressed cache (`~/.cache/<app>/ui-<hash>`,
 `%LOCALAPPDATA%` on Windows, `XDG_CACHE_HOME` respected) and exposes
-`SURE_APP_UI_DIR`, `SURE_APP_CORE_WASM` and `SURE_APP_BUILD` to the entry.
+`SURE_APP_UI_DIR`, `SURE_APP_CORE_WASM` and `SURE_APP_BUILD` to the entry. The
+names are configurable (`--env-ui`, `--env-core`, `--env-build`,
+`--env-launch`); the launch-args variable defaults to `SURE_APP_LAUNCH_ARGS`.
 
 ## Self-update
 

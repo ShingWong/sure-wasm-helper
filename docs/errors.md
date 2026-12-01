@@ -27,7 +27,11 @@ callers decide whether to throw or return a result — `updater` returns
 |------|------|--------|
 | `E_WASI_SOCKET_UNAVAILABLE` | Runtime or component file is missing | Rejects `connect`/`listen` before spawning |
 | `E_WASI_SOCKET_TIMEOUT` | `connect` exceeded `timeoutMs` | Kills the child and rejects |
-| `E_WASI_SOCKET_FAILED` | Spawn error, non-zero exit, or missing output | Rejects with stderr in the message |
+| `E_WASI_SOCKET_FAILED` | The runtime could not be spawned | Rejects with the spawn error |
+
+`connect()` resolves with `{ connected: false, stderr }` when the runtime exits
+non-zero; a non-zero exit is a protocol result, not a helper failure. The
+component owns framing and its own output.
 
 ## Updater (`updater`)
 
@@ -38,6 +42,7 @@ callers decide whether to throw or return a result — `updater` returns
 | `E_UPDATE_DOWNLOAD` | Asset fetch failed or wrote zero bytes | Partial file is removed |
 | `E_UPDATE_CHECKSUM` | Streaming SHA-256 differs from the manifest | File is deleted; target untouched |
 | `E_UPDATE_WAIT_TIMEOUT` | Old pid did not exit within `waitMs` | Swap is not attempted |
+| `E_UPDATE_INVALID_PID` | `applyUpdateSwap` received a pid that is not a positive integer | No wait, copy or rename |
 | `E_UPDATE_SWAP` | Copy/rename/chmod of the running image failed | `.old` is restored; target remains usable |
 | `E_UPDATE_APPLY` | The verified helper could not be spawned | `apply()` returns `{ ok: false, code, error }` |
 
