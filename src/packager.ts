@@ -36,14 +36,16 @@ export interface PackageOptions {
   entry: string;
   /** UI directory served at runtime. Must contain index.html. */
   uiDir: string;
-  /** WASM core embedded as `core/core.wasm`. */
-  core: string;
+  /** Optional WASM core embedded as `core/core.wasm`. */
+  core?: string;
   /** Output executable path. */
   out: string;
   /** Extra embedded assets, `name=path` or objects. */
   assets?: PackageAsset[] | Record<string, string>;
   /** Arguments used when the binary starts with no CLI arguments. */
   noArgsArgs?: string | string[];
+  /** Modules esbuild must leave as runtime `require()` calls. */
+  external?: string[];
   envCore?: string;
   envBuild?: string;
   envUi?: string;
@@ -56,11 +58,12 @@ export interface PackagePlan {
   app: string;
   entry: string;
   uiDir: string;
-  core: string;
+  core: string | null;
   out: string;
   uiFiles: string[];
   extraAssets: PackageAsset[];
   assetNames: string[];
+  external: string[];
   envCore: string;
   envBuild: string;
   envUi: string;
@@ -134,7 +137,7 @@ export function resolvePackagePlan(options: PackageOptions): PackagePlan {
   const uiDir = resolve(options.uiDir);
   if (!existsSync(uiDir) || !statSync(uiDir).isDirectory()) fail(`ui directory not found: ${uiDir}`);
   if (!existsSync(join(uiDir, "index.html"))) fail(`ui directory has no index.html: ${uiDir}`);
-  const core = requireFile("core", options.core);
+  const core = options.core === undefined ? null : requireFile("core", options.core);
   const out = resolve(options.out);
   const uiFiles = walkUi(uiDir);
   if (uiFiles.length === 0) fail(`ui directory is empty: ${uiDir}`);
@@ -149,7 +152,7 @@ export function resolvePackagePlan(options: PackageOptions): PackagePlan {
 
   const assetNames = [
     ...uiFiles.map((file) => `ui/${file}`),
-    "core/core.wasm",
+    ...(core === null ? [] : ["core/core.wasm"]),
     ...extraAssets.map((a) => a.name),
   ].sort();
   const noArgsArgs =
@@ -168,6 +171,7 @@ export function resolvePackagePlan(options: PackageOptions): PackagePlan {
     uiFiles,
     extraAssets,
     assetNames,
+    external: options.external ? [...options.external] : [],
     envCore: options.envCore ?? "SURE_APP_CORE_WASM",
     envBuild: options.envBuild ?? "SURE_APP_BUILD",
     envUi: options.envUi ?? "SURE_APP_UI_DIR",
@@ -211,7 +215,7 @@ function assetContents(plan: PackagePlan): Map<string, Buffer> {
   for (const file of plan.uiFiles) {
     contents.set(`ui/${file}`, readFileSync(join(plan.uiDir, file)));
   }
-  contents.set("core/core.wasm", readFileSync(plan.core));
+  if (plan.core !== null) contents.set("core/core.wasm", readFileSync(plan.core));
   for (const asset of plan.extraAssets) {
     contents.set(asset.name, readFileSync(asset.path));
   }
@@ -242,6 +246,7 @@ function prelude(plan: PackagePlan, entryHash: string): string {
     envBuild: plan.envBuild,
     envUi: plan.envUi,
     envLaunch: plan.envLaunch,
+    hasCore: plan.core !== null,
     assetNames: plan.assetNames,
     entryHash,
     noArgsArgs: plan.noArgsArgs,
@@ -270,25 +275,50 @@ if (require("node:sea").isSea()) {
     : (process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache"));
   const uiDir = path.join(base, CONFIG.app, "ui-" + stamp);
   const corePath = path.join(uiDir, "core.wasm");
+  const required = CONFIG.hasCore ? ["index.html", "core.wasm"] : ["index.html"];
+  const complete = (dir) => required.every((name) => fs.existsSync(path.join(dir, name)));
   const relativeOf = (name) =>
     name === "core/core.wasm" ? "core.wasm" : name.startsWith("ui/") ? name.slice(3) : name;
 
-  if (!fs.existsSync(path.join(uiDir, "index.html")) || !fs.existsSync(corePath)) {
+  if (!complete(uiDir)) {
     const tmp = uiDir + ".tmp-" + process.pid;
     fs.rmSync(tmp, { recursive: true, force: true });
-    fs.mkdirSync(tmp, { recursive: true });
-    for (const name of CONFIG.assetNames) {
-      const target = path.join(tmp, relativeOf(name));
-      fs.mkdirSync(path.dirname(target), { recursive: true });
-      fs.writeFileSync(target, Buffer.from(sea.getAsset(name)));
+    try {
+      fs.mkdirSync(tmp, { recursive: true });
+      for (const name of CONFIG.assetNames) {
+        const target = path.join(tmp, relativeOf(name));
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.writeFileSync(target, Buffer.from(sea.getAsset(name)));
+      }
+      fs.mkdirSync(path.dirname(uiDir), { recursive: true });
+      try {
+        fs.renameSync(tmp, uiDir);
+      } catch (error) {
+        // Another process may have completed the same content-addressed cache
+        // first. Accept it only when it is complete; never leave the temp dir.
+        if (complete(uiDir)) {
+          fs.rmSync(tmp, { recursive: true, force: true });
+        } else {
+          // A stale partial cache from an interrupted older run: remove it and
+          // retry the swap. The new directory is already fully written.
+          fs.rmSync(uiDir, { recursive: true, force: true });
+          try {
+            fs.renameSync(tmp, uiDir);
+          } catch (second) {
+            fs.rmSync(tmp, { recursive: true, force: true });
+            if (!complete(uiDir)) throw second;
+          }
+        }
+      }
+    } catch (error) {
+      fs.rmSync(tmp, { recursive: true, force: true });
+      if (!complete(uiDir)) fs.rmSync(uiDir, { recursive: true, force: true });
+      throw error;
     }
-    fs.rmSync(uiDir, { recursive: true, force: true });
-    fs.mkdirSync(path.dirname(uiDir), { recursive: true });
-    fs.renameSync(tmp, uiDir);
   }
 
   process.env[CONFIG.envUi] = uiDir;
-  process.env[CONFIG.envCore] = corePath;
+  if (CONFIG.hasCore) process.env[CONFIG.envCore] = corePath;
 
   const args = process.argv.slice(2);
   process.env[CONFIG.envLaunch] = JSON.stringify(args);
@@ -335,6 +365,7 @@ export async function packageApp(options: PackageOptions): Promise<PackageResult
       format: "cjs",
       target: "node22",
       logLevel: "warning",
+      external: plan.external,
       define: { "import.meta.url": "__seaImportMetaUrl" },
       banner: {
         js: `const __seaImportMetaUrl = require("node:url").pathToFileURL(process.execPath).href;`,
@@ -351,7 +382,7 @@ export async function packageApp(options: PackageOptions): Promise<PackageResult
 
     const assets: Record<string, string> = {};
     for (const file of plan.uiFiles) assets[`ui/${file}`] = join(plan.uiDir, file);
-    assets["core/core.wasm"] = plan.core;
+    if (plan.core !== null) assets["core/core.wasm"] = plan.core;
     for (const asset of plan.extraAssets) assets[asset.name] = asset.path;
 
     const config = seaConfigPath(work);
@@ -438,6 +469,7 @@ export function parsePackageCli(argv: string[]): PackageOptions {
   else if (options.assets && typeof options.assets === "object") {
     for (const [name, path] of Object.entries(options.assets)) assets.push({ name, path });
   }
+  const external: string[] = Array.isArray(options.external) ? [...options.external] : [];
 
   for (let index = 0; index < argv.length; index += 1) {
     const flag = argv[index];
@@ -493,26 +525,31 @@ export function parsePackageCli(argv: string[]): PackageOptions {
         index += 1;
         break;
       }
+      case "--external":
+        external.push(takeValue(argv, index, flag));
+        index += 1;
+        break;
       default:
         fail(`unknown argument '${flag}'`);
     }
   }
 
   if (assets.length > 0) options.assets = assets;
+  if (external.length > 0) options.external = external;
   if (
     typeof options.app !== "string" ||
     typeof options.entry !== "string" ||
     typeof options.uiDir !== "string" ||
-    typeof options.core !== "string" ||
     typeof options.out !== "string"
   ) {
-    fail("need --app, --entry, --ui-dir, --core and --out (or --config)");
+    fail("need --app, --entry, --ui-dir and --out (or --config)");
   }
   return options as PackageOptions;
 }
 
-const USAGE = `usage: sure-pack --app <name> --entry <file> --ui-dir <dir> --core <wasm> --out <file>
-       [--asset name=path]... [--no-args-args "serve --ui"]
+const USAGE = `usage: sure-pack --app <name> --entry <file> --ui-dir <dir> --out <file>
+       [--core <wasm>] [--asset name=path]... [--external <module>]...
+       [--no-args-args "serve --ui"]
        [--env-core NAME] [--env-build NAME] [--env-ui NAME] [--env-launch NAME]
        [--config sure-pack.json]`;
 

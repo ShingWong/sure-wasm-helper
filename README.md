@@ -48,6 +48,15 @@ A domain that already exports its own ABI can pass a `CoreAbiAdapter`
 (`version`, `init`, `drain`, `feed`, optional `until`) instead of renaming its
 exports; the handle still exposes the raw `instance`. See `docs/abi.md`.
 
+Host writes use a reusable scratch region at the end of linear memory, so a
+long-lived `feed()` loop does not grow memory once per call. A module that
+grows or allocates its own heap should export
+`sure_alloc(len: i32) -> i32`; the loader then writes only to that returned
+pointer. Without it, a module that grows or allocates races the host for the
+same bytes — exporting `sure_alloc` is the safe opt-in. Concurrent `drive()`
+calls are serialized per handle (effects never run in parallel), and both
+`drive()` and `feed()` after `close()` throw `E_WASM_CLOSED`.
+
 ## Loopback host
 
 ```ts
@@ -138,12 +147,23 @@ npx sure-pack \
   --no-args-args "serve --ui --ui-dir {uiDir}"
 ```
 
-The produced binary is a Node SEA image. On first run it extracts `ui/*` and
-`core/core.wasm` to a content-addressed cache (`~/.cache/<app>/ui-<hash>`,
-`%LOCALAPPDATA%` on Windows, `XDG_CACHE_HOME` respected) and exposes
-`SURE_APP_UI_DIR`, `SURE_APP_CORE_WASM` and `SURE_APP_BUILD` to the entry. The
-names are configurable (`--env-ui`, `--env-core`, `--env-build`,
-`--env-launch`); the launch-args variable defaults to `SURE_APP_LAUNCH_ARGS`.
+`--core` is optional. A package without a core embeds no `core/core.wasm`,
+excludes it from the asset stamp, does not extract it, and does not set the core
+environment variable. `--external <module>` (repeatable) passes a module to
+esbuild as external, so it stays a runtime `require()` instead of being
+inlined; the JSON config accepts an `external` array.
+
+The produced binary is a Node SEA image. On first run it extracts `ui/*` (and
+`core/core.wasm` when present) to a content-addressed cache
+(`~/.cache/<app>/ui-<hash>`, `%LOCALAPPDATA%` on Windows, `XDG_CACHE_HOME`
+respected) and exposes `SURE_APP_UI_DIR`, `SURE_APP_CORE_WASM` (only with a
+core) and `SURE_APP_BUILD` to the entry. Extraction writes a
+`<uiDir>.tmp-<pid>` directory and renames it into place only when complete, so
+concurrent starts and interrupted runs never leave a partial live cache; a
+stray partial `ui-*` directory is replaced, while a complete cache is reused
+untouched. The env names are configurable (`--env-ui`, `--env-core`,
+`--env-build`, `--env-launch`); the launch-args variable defaults to
+`SURE_APP_LAUNCH_ARGS`.
 
 ## Self-update
 
@@ -164,6 +184,16 @@ if (update.updateAvailable) await updater.download();
 `apply()` refuses to replace `node` itself when the process runs from a source
 checkout. The swap is performed by the downloaded binary running
 `apply-update <pid> <target> --relaunch ...`; see `docs/design.md` (ADR-004).
+
+Downloads stream to `<file>.part`, are hashed and counted while writing, and
+are renamed into place only after SHA-256 and the manifest's optional `size`
+match. A bad hash, wrong size or network error removes `.part` and leaves no
+partial executable. `manifestUrl` and every `asset.url` must be `https:`;
+plain `http:` is accepted only for loopback hosts (`127.0.0.1`, `localhost`,
+`[::1]`, `::1`) and any other insecure URL fails with
+`E_UPDATE_INSECURE_URL` before a fetch. If the helper and target live on
+different filesystems (`EXDEV`), the swap falls back to copy + chmod + remove
+of the source, then the same `.old` rollback sequence.
 
 ## Development
 

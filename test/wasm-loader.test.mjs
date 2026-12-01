@@ -264,3 +264,103 @@ test("feed after close throws E_WASM_CLOSED", async () => {
     (error) => error.code === "E_WASM_CLOSED",
   );
 });
+
+test("1,000 sequential feeds reuse one host scratch page", async () => {
+  const handle = await mountWasmCore({ wasmBytes: synthetic, onEffect: () => ({}) });
+  const before = handle.instance.exports.memory.buffer.byteLength;
+  for (let index = 0; index < 1000; index += 1) {
+    handle.feed("echo", { index, padded: "x".repeat(64) });
+  }
+  const after = handle.instance.exports.memory.buffer.byteLength;
+  assert.ok(
+    after - before <= 65536,
+    `linear memory grew by ${after - before} bytes (at most one 64 KiB page allowed)`,
+  );
+  handle.close();
+});
+
+test("sure_alloc is used for host writes when exported", async () => {
+  const module = await watBytes(`
+    (module
+      (memory (export "memory") 1)
+      (global $kind_ptr (mut i32) (i32.const 0))
+      (global $data_ptr (mut i32) (i32.const 0))
+      (func (export "sure_abi_version") (result i32) i32.const 1)
+      (func (export "sure_init") (param i32 i32) (result i32) i32.const 0)
+      (func (export "sure_effects") (result i32) i32.const 0)
+      (func (export "sure_effects_len") (result i32) i32.const 0)
+      (func (export "sure_feed")
+        (param $kind_ptr i32) (param $kind_len i32) (param $data_ptr i32) (param $data_len i32)
+        (result i32)
+        (global.set $kind_ptr (local.get $kind_ptr))
+        (global.set $data_ptr (local.get $data_ptr))
+        i32.const 0)
+      (func (export "sure_alloc") (param i32) (result i32) i32.const 512)
+      (func (export "sure_kind_ptr") (result i32) (global.get $kind_ptr))
+      (func (export "sure_data_ptr") (result i32) (global.get $data_ptr)))
+  `);
+  const handle = await mountWasmCore({ wasmBytes: module, onEffect: () => ({}) });
+  const memory = handle.instance.exports.memory;
+  const before = memory.buffer.byteLength;
+  handle.feed("echo", { msg: "alloc" });
+
+  const kindPtr = handle.instance.exports.sure_kind_ptr();
+  const dataPtr = handle.instance.exports.sure_data_ptr();
+  assert.equal(kindPtr, 512);
+  assert.equal(dataPtr, 512 + new TextEncoder().encode("echo").length);
+  const expected = '{"msg":"alloc"}';
+  assert.equal(text(memory, dataPtr, expected.length), expected);
+  assert.equal(memory.buffer.byteLength, before, "sure_alloc means the host never grows memory");
+  handle.close();
+});
+
+test("concurrent drive() calls never overlap effect execution", async () => {
+  let active = 0;
+  let maxActive = 0;
+  const handle = await mountWasmCore({
+    wasmBytes: synthetic,
+    onEffect: async () => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      await new Promise((done) => setTimeout(done, 5));
+      active -= 1;
+      return {};
+    },
+  });
+  const [first, second] = await Promise.all([handle.drive(), handle.drive()]);
+  assert.equal(maxActive, 1);
+  assert.deepEqual([first, second].sort((a, b) => a - b), [0, 1]);
+  handle.close();
+});
+
+test("a rejected drive does not poison the queue", async () => {
+  let calls = 0;
+  const handle = await mountWasmCore({
+    wasmBytes: synthetic,
+    onEffect: () => {
+      calls += 1;
+      if (calls === 1) throw new Error("boom");
+      return {};
+    },
+  });
+  await assert.rejects(handle.drive(), /boom/);
+  assert.equal(await handle.drive(), 1);
+  handle.close();
+});
+
+test("drive() after close, including a queued call, throws E_WASM_CLOSED", async () => {
+  const idle = await mountWasmCore({ wasmBytes: synthetic, onEffect: () => ({}) });
+  idle.close();
+  await assert.rejects(idle.drive(), (error) => error.code === "E_WASM_CLOSED");
+
+  const queued = await mountWasmCore({
+    wasmBytes: synthetic,
+    onEffect: async () => {
+      await new Promise((done) => setTimeout(done, 5));
+      return {};
+    },
+  });
+  const pending = queued.drive();
+  queued.close();
+  await assert.rejects(pending, (error) => error.code === "E_WASM_CLOSED");
+});

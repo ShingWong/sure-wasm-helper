@@ -1,7 +1,19 @@
 // SPDX-License-Identifier: MIT
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import {
+  existsSync,
+  readdirSync,
+} from "node:fs";
+import {
+  mkdir,
+  mkdtemp,
+  rm,
+  stat,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,6 +22,7 @@ import {
   defaultExecutableName,
   parsePackageCli,
   resolvePackagePlan,
+  runSurePackCli,
   splitArgs,
 } from "../dist/packager.js";
 
@@ -125,6 +138,105 @@ test("splitArgs keeps quoted values and empty input", () => {
     "/tmp/a b",
   ]);
   assert.deepEqual(splitArgs("   "), []);
+});
+
+test("a package plan can omit the core entirely", () => {
+  const plan = resolvePackagePlan({ app: "synthetic", entry, uiDir, out });
+  assert.equal(plan.core, null);
+  assert.deepEqual(plan.assetNames, ["ui/index.html"]);
+  assert.match(
+    computeStamp(plan, new Map([["ui/index.html", Buffer.from("ui")]]), "a".repeat(64)),
+    /^[0-9a-f]{16}$/,
+  );
+
+  const options = parsePackageCli([
+    "--app",
+    "synthetic",
+    "--entry",
+    entry,
+    "--ui-dir",
+    uiDir,
+    "--out",
+    out,
+  ]);
+  assert.equal(options.core, undefined);
+});
+
+test("external modules round-trip through the plan and CLI", () => {
+  const plan = resolvePackagePlan({
+    app: "synthetic",
+    entry,
+    uiDir,
+    core,
+    out,
+    external: ["left-pad", "./plugin.mjs"],
+  });
+  assert.deepEqual(plan.external, ["left-pad", "./plugin.mjs"]);
+
+  const options = parsePackageCli([
+    "--app",
+    "synthetic",
+    "--entry",
+    entry,
+    "--ui-dir",
+    uiDir,
+    "--out",
+    out,
+    "--external",
+    "left-pad",
+    "--external",
+    "./plugin.mjs",
+  ]);
+  assert.deepEqual(options.external, ["left-pad", "./plugin.mjs"]);
+});
+
+test("the SEA prelude repairs a partial cache and reuses a complete one", { timeout: 240000 }, async () => {
+  const tmp = join(root, "test", ".tmp", "cache-atomic");
+  const cache = join(tmp, "cache");
+  const binary = join(tmp, "sure-synthetic-cache");
+  await rm(tmp, { recursive: true, force: true });
+  await mkdir(tmp, { recursive: true });
+
+  const code = await runSurePackCli([
+    "--app",
+    "sure-synthetic",
+    "--entry",
+    join(root, "fixtures", "synthetic-app", "entry.ts"),
+    "--ui-dir",
+    join(root, "fixtures", "synthetic-app", "ui"),
+    "--core",
+    join(root, "fixtures", "synthetic-core.wasm"),
+    "--out",
+    binary,
+  ]);
+  assert.equal(code, 0);
+
+  const env = { ...process.env, XDG_CACHE_HOME: cache };
+  execFileSync(binary, ["--version"], { env, encoding: "utf8" });
+
+  const appDir = join(cache, "sure-synthetic");
+  const uiDirs = readdirSync(appDir).filter((name) => name.startsWith("ui-"));
+  assert.equal(uiDirs.length, 1);
+  const uiDir = join(appDir, uiDirs[0]);
+  assert.equal(existsSync(join(uiDir, "index.html")), true);
+  assert.equal(existsSync(join(uiDir, "core.wasm")), true);
+  assert.equal(readdirSync(appDir).some((name) => name.includes(".tmp-")), false);
+
+  // A partial cache (missing index.html, stray bytes) is replaced wholesale.
+  await rm(join(uiDir, "index.html"));
+  await writeFile(join(uiDir, "stray.txt"), "partial");
+  execFileSync(binary, ["--version"], { env, encoding: "utf8" });
+  assert.equal(existsSync(join(uiDir, "index.html")), true);
+  assert.equal(existsSync(join(uiDir, "core.wasm")), true);
+  assert.equal(existsSync(join(uiDir, "stray.txt")), false);
+  assert.equal(readdirSync(appDir).some((name) => name.includes(".tmp-")), false);
+
+  // A complete cache is reused: an old mtime survives another run.
+  const old = new Date("2020-01-01T00:00:00.000Z");
+  await utimes(join(uiDir, "index.html"), old, old);
+  execFileSync(binary, ["--version"], { env, encoding: "utf8" });
+  assert.ok((await stat(join(uiDir, "index.html"))).mtimeMs < Date.now() - 1000);
+  assert.equal(readdirSync(appDir).some((name) => name.includes(".tmp-")), false);
 });
 
 test("default executable name adds .exe only on Windows", () => {
