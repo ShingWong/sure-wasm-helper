@@ -9,3 +9,6 @@ test/.tmp/
 
 # npm pack output
 *.tgz
+
+# Local Positronic brain (per-checkout memory)
+.positronic/
