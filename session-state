@@ -1,35 +1,50 @@
 # Session state
 
-Phase: foundation
-Status: in progress
+Phase: implementation complete; final verification and commit
+Status: green
 
 ## Milestones
 
-- [x] Foundation: package metadata, MIT licence, docs skeleton, CI gate,
-      pre-commit hook, docs verifier.
-- [ ] Core modules: wasm loader + adapter seam, loopback host, WASI socket,
-      updater, packager, cold-start bench.
-- [ ] Fixtures and tests.
-- [ ] Full `npm run verify` on Node 22.
+- [x] Foundation (commit `1474239`): package metadata, MIT licence, docs
+      skeleton, CI gate, pre-commit hook, docs verifier.
+- [x] Core modules: `wasm-loader` (sure ABI v1 + `CoreAbiAdapter` seam),
+      `loopback-host`, `wasi-socket`, `updater` (+ `runApplyUpdateCli`),
+      `packager` (+ `sure-pack`), `bench-cold`.
+- [x] Fixtures: `synthetic-core.wat/.wasm` (wabt-built, validated for a real
+      JSON effect array), synthetic packaged app with a >1 KiB UI.
+- [x] Tests: loader (including a non-`sure_*` adapter), loopback (COOP/COEP,
+      426, text and binary WS), updater (mock release server, bad SHA, node
+      refusal, swap/backup, wait timeout), WASI (mock spawn), packager plan,
+      docs link gate, packaged cold start.
 
 ## Decisions
 
-- Package is zero-domain: no mail/IMAP/SMTP/MIME concepts anywhere.
-- Default ABI is `sure_*` v1; a `CoreAbiAdapter` seam lets downstream products
-  keep a domain ABI (`sm_*`/`op_*`) without renaming exports.
+- Package is zero-domain: no protocol, account or message-format concepts.
+- Default ABI is `sure_*` v1; `CoreAbiAdapter` lets a product keep a domain
+  ABI (`sm_*`/`op_*`) and still use the same drive loop and step guard.
 - Exactly one runtime dependency: `ws`. Everything else is dev-only.
 - Node 22 SEA is the packaging mechanism; `postject` + `esbuild` are dev deps.
-- Loopback servers bind `127.0.0.1` by default; overriding is an explicit risk.
+- The prelude sets `SURE_APP_LAUNCH_ARGS` so an update relaunch uses the
+  caller's original argv, not a rewritten `--ui-dir`.
+- Loopback servers bind `127.0.0.1` by default; overriding is an explicit risk
+  documented in ADR-002.
 - Self-update swaps by rename and leaves `<target>.old` for rollback.
 - WASI sockets shell out to wasmtime; no native addon.
 - Docs currency is enforced by `scripts/verify-docs.mjs`.
 
 ## Tests run
 
-- None yet (foundation phase).
+`npm run verify` (build + `node --test` + `verify:docs`): exit 0.
+
+- 31 tests, 31 pass, 0 fail, 0 cancelled.
+- Cold start of the packaged synthetic app: runs 257.7 / 138.0 / 148.3 /
+  150.1 / 158.0 ms, median **150.1 ms** against the **350 ms** budget.
+- `npm pack --dry-run` includes `dist/` (16 files, 24.9 kB tarball).
 
 ## Open risks
 
-- Cold-start budget is 350 ms median on this machine; it will be measured
-  honestly and never silently raised.
 - SEA is experimental in Node 22; the packaged binary pins the build Node.
+- The cold-start budget is machine-specific; it is reported honestly and never
+  silently raised.
+- WASI TLS depends on the installed wasmtime and component; the flag is passed
+  but the handshake is not verified by this package.

@@ -58,7 +58,10 @@ and the entry bundle, extracts assets atomically to
 `<cache>/<app>/ui-<hash>`, and sets `SURE_APP_UI_DIR`, `SURE_APP_CORE_WASM`
 and `SURE_APP_BUILD` (names overridable). With no CLI arguments and
 `--no-args-args` configured it rewrites `process.argv` and opens the browser
-unless `--no-open` is present. Otherwise it passes through untouched.
+unless `--no-open` is present. Otherwise it passes through untouched. In every
+SEA run it records the caller's original arguments in
+`SURE_APP_LAUNCH_ARGS` so an update relaunch does not pin the new build to the
+rewritten `--ui-dir` of the old one.
 
 **Cost.** SEA is an experimental Node feature; the build pins the running Node
 version because the binary is a copy of it. The prelude is a string in the

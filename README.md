@@ -2,7 +2,7 @@
 
 Generic, MIT-licensed runtime plumbing for applications that put their logic in
 a WebAssembly reactor and their UI in a browser. The package contains **no
-domain logic** — no mail, IMAP, SMTP, MIME, accounts or product-specific
+domain logic** — no protocols, accounts, message formats or product-specific
 manners. It knows about bytes, ports, effects, browsers, single-file binaries
 and self-updates.
 
@@ -43,6 +43,10 @@ core.feed("external.event", { hello: "world" });
 await core.drive();          // drive again after external input
 core.close();
 ```
+
+A domain that already exports its own ABI can pass a `CoreAbiAdapter`
+(`version`, `init`, `drain`, `feed`, optional `until`) instead of renaming its
+exports; the handle still exposes the raw `instance`. See `docs/abi.md`.
 
 ## Loopback host
 

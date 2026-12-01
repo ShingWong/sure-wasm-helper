@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>sure synthetic</title>
+    <style>
+      :root { color-scheme: dark; }
+      body { margin: 0; font-family: system-ui, sans-serif; background: #101216; color: #e8eaf0; }
+      main { max-width: 44rem; margin: 0 auto; padding: 4rem 1.5rem; }
+      h1 { font-size: 2rem; margin: 0 0 1rem; }
+      p { line-height: 1.6; color: #b9bfcc; }
+      code { background: #1b1f27; border: 1px solid #2b3140; border-radius: 6px; padding: 0.15rem 0.4rem; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>sure synthetic</h1>
+      <p>
+        This page exists only to give the packaging and cold-start tests a real
+        HTTP origin with a body over one kilobyte. It is bundled as a SEA asset,
+        extracted to a content-addressed cache, and served with cross-origin
+        isolation headers by <code>createLoopbackHost</code>.
+      </p>
+      <p>
+        The application also mounts <code>fixtures/synthetic-core.wasm</code>
+        through <code>mountWasmCore</code>, drains its single echo effect, and
+        feeds a synthetic result back. No domain logic is involved; no protocol,
+        account or product-specific behaviour appears in this package.
+      </p>
+      <p>
+        If you can read this, the static server found <code>index.html</code>,
+        the relay is listening on its separate loopback port, and the binary
+        started within the cold-start budget. The text below is intentional
+        padding so the response body is comfortably larger than the minimum
+        measured by <code>assertColdStart</code>.
+      </p>
+      <p>
+        abcdefghijklmnopqrstuvwxyz abcdefghijklmnopqrstuvwxyz
+        abcdefghijklmnopqrstuvwxyz abcdefghijklmnopqrstuvwxyz
+        abcdefghijklmnopqrstuvwxyz abcdefghijklmnopqrstuvwxyz
+        abcdefghijklmnopqrstuvwxyz abcdefghijklmnopqrstuvwxyz
+        abcdefghijklmnopqrstuvwxyz abcdefghijklmnopqrstuvwxyz
+        abcdefghijklmnopqrstuvwxyz abcdefghijklmnopqrstuvwxyz
+      </p>
+    </main>
+  </body>
+</html>

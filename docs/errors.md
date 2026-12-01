@@ -16,6 +16,7 @@ callers decide whether to throw or return a result — `updater` returns
 | `E_WASM_MEMORY` | A pointer/length is out of bounds, or the module has no usable `memory` | Throws; no partial decode |
 | `E_WASM_EFFECT_INVALID` | Effect JSON is not valid JSON, not an array, or an entry has no string `kind` | Throws; drive stops |
 | `E_WASM_DRIVE_LIMIT` | More than `maxSteps` drain rounds without going idle | Throws; guards an infinite reactor |
+| `E_WASM_CLOSED` | `drive()` or `feed()` called after `close()` | Throws; `close()` is idempotent |
 
 `feed()` returns the raw module return code; it does not throw for a non-zero
 `feed` result. `close()` is idempotent.
@@ -38,6 +39,7 @@ callers decide whether to throw or return a result — `updater` returns
 | `E_UPDATE_CHECKSUM` | Streaming SHA-256 differs from the manifest | File is deleted; target untouched |
 | `E_UPDATE_WAIT_TIMEOUT` | Old pid did not exit within `waitMs` | Swap is not attempted |
 | `E_UPDATE_SWAP` | Copy/rename/chmod of the running image failed | `.old` is restored; target remains usable |
+| `E_UPDATE_APPLY` | The verified helper could not be spawned | `apply()` returns `{ ok: false, code, error }` |
 
 `applyUpdateSwap` returns `{ ok: true, backup }` or throws an error carrying one
 of the two swap codes above. `runApplyUpdateCli` catches, prints and exits 1.

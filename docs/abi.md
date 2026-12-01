@@ -30,12 +30,14 @@ Any other import is the caller's responsibility. The loader always supplies a
 ### Memory rules
 
 The module owns its data. The host writes `sure_init` config and `sure_feed`
-payloads into a **scratch region at the end of linear memory**:
+payloads into a **scratch region at the current end of linear memory**:
 
-1. The loader remembers the memory size at first use, rounds up to a 64 KiB
-   page boundary, grows memory if the payload does not fit, and writes there.
-2. The region is reused for every call and is valid only for the duration of
-   that call. A module must copy anything it wants to keep.
+1. For each write the loader takes `memory.buffer.byteLength` as the base,
+   grows linear memory by enough 64 KiB pages, and writes there. Taking the
+   end again on every call means a module that grew its own heap in between
+   cannot have that heap overwritten.
+2. The region is valid only for the duration of that call. A module must copy
+   anything it wants to keep.
 3. Reads from the module (`sure_effects`) are bounds-checked against the
    current `memory.buffer`; an out-of-range pointer or length raises
    `E_WASM_MEMORY` rather than producing a partial string.
@@ -142,21 +144,28 @@ logic stays in the module and in the caller's `onEffect`.
 
 ## 4. Example adapters
 
-A thin adapter over the generic module that renames the ABI:
+A module that already speaks JSON strings needs only renaming:
 
 ```ts
 const renamed: CoreAbiAdapter = {
-  name: "example-op",
+  name: "op-json",
   version: (i) => (i.exports.op_version as () => number)(),
-  init: (i, config) => (i.exports.op_init as (n: number) => number)(0),
+  init: (i, config) =>
+    (i.exports.op_init as (json: string) => number)(JSON.stringify(config ?? {})),
   drain: (i) => JSON.parse((i.exports.op_effects as () => string)()),
   feed: (i, f) =>
-    (i.exports.op_feed as (k: string, d: string) => number)(f.kind, JSON.stringify(f.data)),
+    (i.exports.op_feed as (kind: string, json: string) => number)(
+      f.kind,
+      JSON.stringify(f.data ?? {}),
+    ),
 };
 ```
 
-For a C-ABI module such as the `sm_*` family, `drain` would read
-`op_effects()` as a string, and `feed` would call `op_feed(kind, json)`.
+A pointer-based C ABI such as the `sm_*` family is the same shape, but
+`init`/`feed` write UTF-8 into that module's memory first. The adapter owns
+that calling convention; the loader still owns the loop, the `onEffect` await
+and the step guard. `test/wasm-loader.test.mjs` contains a working pointer
+adapter over a second WAT module.
 
 ## 5. Conformance
 

@@ -1,12 +1,12 @@
 # AGENTS.md — working on sure-wasm-helper
 
 This repository is a **generic runtime helper**. It must stay free of domain
-logic. A change that mentions a mail protocol, a product name, a product
+logic. A change that mentions a product protocol, a product name, a product
 manifest URL, or a product-specific filesystem path does not belong here.
 
 ## Non-negotiable rules
 
-1. **No domain logic.** No IMAP/SMTP/MIME/account/mailbox concepts. Effects,
+1. **No domain logic.** No protocol, account or message-format concepts. Effects,
    feeds and adapters are opaque JSON. Product applications depend on this
    package; this package never depends on a product.
 2. **MIT only.** Every source, script, test and fixture carries
