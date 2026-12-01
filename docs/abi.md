@@ -30,20 +30,32 @@ Any other import is the caller's responsibility. The loader always supplies a
 ### Memory rules
 
 The module owns its data. The host writes `sure_init` config and `sure_feed`
-payloads into a **scratch region at the current end of linear memory**:
+payloads into host-owned scratch:
 
-1. For each write the loader takes `memory.buffer.byteLength` as the base,
-   grows linear memory by enough 64 KiB pages, and writes there. Taking the
-   end again on every call means a module that grew its own heap in between
-   cannot have that heap overwritten.
-2. The region is valid only for the duration of that call. A module must copy
+1. **Opt-in allocator.** If the module exports
+   `sure_alloc(len: i32) -> i32`, the host calls it for every non-empty write
+   and writes only at the returned non-zero pointer. This is the safe choice
+   for a module that grows or allocates its own heap. A zero or out-of-bounds
+   pointer raises `E_WASM_MEMORY`.
+2. **Default scratch.** Without `sure_alloc`, the loader caches one scratch
+   region per `WebAssembly.Memory` at the current end of linear memory. It
+   reuses the region only while `memory.buffer.byteLength` is unchanged since
+   reservation and the payload fits the region's whole-page capacity. If the
+   module grew memory in between, the loader reserves a fresh region at the new
+   end; it never reuses bytes the module may have claimed. The first write
+   grows by whole 64 KiB pages, at least one page.
+3. The region is valid only for the duration of that call. A module must copy
    anything it wants to keep.
-3. Reads from the module (`sure_effects`) are bounds-checked against the
+4. Reads from the module (`sure_effects`) are bounds-checked against the
    current `memory.buffer`; an out-of-range pointer or length raises
    `E_WASM_MEMORY` rather than producing a partial string.
 
 Modules that never expect host writes may ignore `sure_init` config (length 0
 is legal). The loader always calls `sure_init(0, 0)` when config is absent.
+
+The honest limit: a module that grows or allocates **without** exporting
+`sure_alloc` races the host for the same bytes. Export `sure_alloc` to make
+that contract explicit.
 
 ## 2. Effects and feeds
 
@@ -80,7 +92,11 @@ throw E_WASM_DRIVE_LIMIT
 
 `drive()` may be called again after external `feed()` calls. This is how a
 long-lived host injects events (HTTP requests, socket reads, timers) into a
-module that has otherwise gone idle.
+module that has otherwise gone idle. Calls are serialized per handle: a second
+`drive()` waits for the first, then checks `closed` and drains, so effects are
+never executed concurrently. A rejected drive does not block the next one.
+`close()` is idempotent; `feed()` after close throws `E_WASM_CLOSED`, and a
+queued or later `drive()` rejects with the same code.
 
 ## 3. The JavaScript adapter contract
 

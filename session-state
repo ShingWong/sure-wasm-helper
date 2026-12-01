@@ -1,7 +1,8 @@
 # Session state
 
-Phase: hardening — loopback host (branch `feat/loopback-hardening`, stacked on `feat/wasi-hardening`)
-Status: green locally; 0.1.2 prepared, not published (0.1.1 remains staged on npm)
+Phase: hardening — runtime (branch `feat/runtime-hardening`, stacked on the
+0.1.2 WASI + loopback release)
+Status: green locally; 0.1.3 prepared, not published (0.1.1 remains staged on npm)
 
 ## Milestones
 
@@ -121,6 +122,37 @@ Status: green locally; 0.1.2 prepared, not published (0.1.1 remains staged on np
   `onWsClose` (including a throwing async callback), prompt `close()` with a live
   client, and single-port UI + WS + non-426 GET.
 
+## Runtime hardening (2026-12-01, branch `feat/runtime-hardening`)
+
+- Version **0.1.3** (0.1.2 is already staged; 0.1.1 must not be reused).
+- Loader: `sure_alloc` is the opt-in allocator path; without it a
+  `WeakMap<Memory, {ptr, cap, memorySize}>` caches one whole-page scratch
+  region. The region is reused only while memory size is unchanged and the
+  payload fits; a module-grown memory gets a fresh region at the new end.
+  1,000 sequential feeds grow linear memory by at most one 64 KiB page.
+- Loader: `drive()` is serialized by a per-handle promise queue. The queue
+  swallows a failed drive, so the next call still runs. `close()` makes a
+  queued/later `drive()` and any `feed()` throw `E_WASM_CLOSED`.
+- Updater: downloads use `${path}.part`, hash + byte-count verification, then
+  an atomic rename. A bad SHA, wrong `asset.size`, network failure or empty
+  body removes `.part`; no partial final file.
+- Updater: `E_UPDATE_INSECURE_URL` rejects non-HTTPS `manifestUrl` and
+  `asset.url`, except loopback `http:` (`127.0.0.1`, `localhost`, `[::1]`,
+  `::1`). `apply()` inherits the download check.
+- Updater: `renameImpl` is injectable; `EXDEV` on the helper move falls back to
+  copy + chmod + remove before the native `.old`/target renames. Rollback is
+  unchanged.
+- Packager: SEA prelude writes `<uiDir>.tmp-<pid>`, then renames only when
+  complete. A complete cache is reused untouched; a partial cache is replaced;
+  a rename race accepts the other process's dir only when it is complete, else
+  rethrows and removes the temp dir.
+- Packager: `core` is optional (`PackagePlan.core: string | null`); no core
+  means no embedded asset, no stamp entry, no extraction and no core env var.
+- Packager: `external?: string[]` passes through to esbuild and the CLI accepts
+  repeated `--external` flags.
+- Docs: `docs/errors.md`, `docs/design.md` (ADR-001/003/004 dated notes),
+  `docs/abi.md` and `README.md` updated in the same commit.
+
 ## Open risks
 
 - SEA is experimental in Node 22; the packaged binary pins the build Node.
@@ -132,8 +164,18 @@ Status: green locally; 0.1.2 prepared, not published (0.1.1 remains staged on np
   raising the cap accepts more memory per connection.
 - `listen()` no longer emits an `error: ...` stdout line; consumers must pass
   `onError` to observe async child failures.
-- A `0.1.1` stage still needs npm 2FA withdrawal; `0.1.2` is prepared but not
-  published (one release will contain both the WASI and loopback hardening).
+- A `0.1.1` stage still needs npm 2FA withdrawal; `0.1.3` is prepared but not
+  published (0.1.2 is staged, not published).
+- A non-`sure_alloc` module that grows or allocates its own heap between host
+  writes races the cached scratch region. Exporting `sure_alloc` is the only
+  safe opt-in; the loader does not detect the module's allocator.
+- The EXDEV fallback removes the downloaded helper source after copying it; if
+  the later target rename fails, `.old` rollback still applies but the
+  downloaded helper is gone and a new download is needed.
+- Cache atomicity relies on `index.html` (and `core.wasm` when embedded) as the
+  completeness sentinel; an asset set without `index.html` is not supported.
+- `external` modules are not bundled, so the packaged binary must be able to
+  `require()` them from its installation context.
 - Single-port mode shares one origin: any same-origin page can attempt an
   upgrade, so `onWsUpgrade` must authenticate when that matters.
 - `onWsClose` is observation only; a rejected callback is logged and cannot

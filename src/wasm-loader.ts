@@ -110,26 +110,87 @@ function readMemory(memory: WebAssembly.Memory, ptr: number, len: number): Uint8
   return new Uint8Array(memory.buffer, ptr, len);
 }
 
+interface ScratchRegion {
+  ptr: number;
+  /** Bytes reserved at `ptr`; whole 64 KiB pages. */
+  cap: number;
+  /** `memory.buffer.byteLength` when the region was reserved. */
+  memorySize: number;
+}
+
 /**
- * Write bytes at the current end of linear memory and grow for them.
+ * Host-owned scratch at the end of linear memory, keyed by the memory itself.
  *
- * The region is scratch: the module may reuse or grow over it after the call
- * returns, so a module that wants to keep a payload must copy it. This avoids
- * assuming an allocator in ABI v1.
+ * Reusing the region avoids growing one page per write. It is only reused while
+ * linear memory has not changed size: if the module grew (or will grow) its own
+ * heap, the host reserves a fresh region at the new end instead of writing over
+ * bytes the module may have claimed.
  */
-function writeScratch(memory: WebAssembly.Memory, bytes: Uint8Array): { ptr: number; len: number } {
+const scratchRegions = new WeakMap<WebAssembly.Memory, ScratchRegion>();
+
+/**
+ * Write a host payload into the module's linear memory.
+ *
+ * Safety contract:
+ * - A module that can grow or allocate its heap must export
+ *   `sure_alloc(len: i32) -> i32` and return a non-zero pointer for a non-empty
+ *   request. The host then writes only to that allocation.
+ * - Without `sure_alloc`, the host uses a cached scratch region at the end of
+ *   linear memory. The region is host-owned only until the module grows memory;
+ *   a module that calls `memory.grow` between writes gets a fresh region at the
+ *   new end. A module that grows or allocates without exporting `sure_alloc`
+ *   races the host for the same bytes, so exporting `sure_alloc` is the safe
+ *   opt-in.
+ * - The region is valid only for the duration of the call. A module must copy
+ *   anything it wants to keep.
+ */
+function writeHostBytes(
+  instance: WebAssembly.Instance,
+  memory: WebAssembly.Memory,
+  bytes: Uint8Array,
+): { ptr: number; len: number } {
   if (bytes.length === 0) return { ptr: 0, len: 0 };
-  const ptr = memory.buffer.byteLength;
-  const pages = Math.ceil(bytes.length / 65536);
-  let result: number;
-  try {
-    result = memory.grow(pages);
-  } catch (error) {
-    fail("E_WASM_MEMORY", `could not grow wasm memory by ${pages} page(s)`, error);
+
+  const alloc = instance.exports["sure_alloc"];
+  if (typeof alloc === "function") {
+    let ptr: unknown;
+    try {
+      ptr = (alloc as (len: number) => number)(bytes.length);
+    } catch (error) {
+      fail("E_WASM_MEMORY", `sure_alloc(${bytes.length}) threw`, error);
+    }
+    if (
+      typeof ptr !== "number" ||
+      !Number.isInteger(ptr) ||
+      ptr <= 0 ||
+      ptr + bytes.length > memory.buffer.byteLength
+    ) {
+      fail(
+        "E_WASM_MEMORY",
+        `sure_alloc(${bytes.length}) returned an unusable pointer (${String(ptr)})`,
+      );
+    }
+    new Uint8Array(memory.buffer, ptr, bytes.length).set(bytes);
+    return { ptr, len: bytes.length };
   }
-  if (result < 0) fail("E_WASM_MEMORY", `could not grow wasm memory by ${pages} page(s)`);
-  new Uint8Array(memory.buffer, ptr, bytes.length).set(bytes);
-  return { ptr, len: bytes.length };
+
+  const memorySize = memory.buffer.byteLength;
+  let region = scratchRegions.get(memory);
+  if (!region || region.memorySize !== memorySize || bytes.length > region.cap) {
+    const ptr = memorySize;
+    const pages = Math.max(1, Math.ceil(bytes.length / 65536));
+    let result: number;
+    try {
+      result = memory.grow(pages);
+    } catch (error) {
+      fail("E_WASM_MEMORY", `could not grow wasm memory by ${pages} page(s)`, error);
+    }
+    if (result < 0) fail("E_WASM_MEMORY", `could not grow wasm memory by ${pages} page(s)`);
+    region = { ptr, cap: pages * 65536, memorySize: memory.buffer.byteLength };
+    scratchRegions.set(memory, region);
+  }
+  new Uint8Array(memory.buffer, region.ptr, bytes.length).set(bytes);
+  return { ptr: region.ptr, len: bytes.length };
 }
 
 function decodeUtf8(bytes: Uint8Array): string {
@@ -194,7 +255,7 @@ export const sureAbi: CoreAbiAdapter<WebAssembly.Instance> = {
   init(instance, config) {
     const memory = memoryOf(instance);
     const bytes = encoder.encode(JSON.stringify(config ?? {}));
-    const scratch = writeScratch(memory, bytes);
+    const scratch = writeHostBytes(instance, memory, bytes);
     return checkFeedCode(exportFunction(instance, "sure_init")(scratch.ptr, scratch.len), "sure_init");
   },
 
@@ -225,7 +286,7 @@ export const sureAbi: CoreAbiAdapter<WebAssembly.Instance> = {
     const combined = new Uint8Array(kind.length + data.length);
     combined.set(kind, 0);
     combined.set(data, kind.length);
-    const scratch = writeScratch(memory, combined);
+    const scratch = writeHostBytes(instance, memory, combined);
     return checkFeedCode(
       exportFunction(instance, "sure_feed")(
         scratch.ptr,
@@ -314,6 +375,10 @@ export async function mountWasmCore<TInstance = WebAssembly.Instance>(
   }
 
   let closed = false;
+  // Serializes drive() calls: each waits for the previous one, then checks
+  // `closed` and runs. The queue swallows rejections so one failed drive does
+  // not poison later calls.
+  let queue: Promise<unknown> = Promise.resolve();
 
   const feed = (kind: string, data: unknown, id?: string | number): number => {
     if (closed) fail("E_WASM_CLOSED", "wasm core is closed");
@@ -325,7 +390,7 @@ export async function mountWasmCore<TInstance = WebAssembly.Instance>(
     return abi.feed(instance, feedback);
   };
 
-  const drive = async (): Promise<number> => {
+  const drain = async (): Promise<number> => {
     if (closed) fail("E_WASM_CLOSED", "wasm core is closed");
     let processed = 0;
     for (let step = 0; step < maxSteps; step += 1) {
@@ -343,6 +408,12 @@ export async function mountWasmCore<TInstance = WebAssembly.Instance>(
       if (abi.until?.(instance) === false) return processed;
     }
     fail("E_WASM_DRIVE_LIMIT", `drive exceeded ${maxSteps} steps`);
+  };
+
+  const drive = (): Promise<number> => {
+    const run = queue.then(drain);
+    queue = run.catch(() => undefined);
+    return run;
   };
 
   log("debug", `wasm: mounted '${abi.name}' ABI ${String(abiVersion)}`);

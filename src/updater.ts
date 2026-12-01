@@ -91,6 +91,12 @@ export interface ApplyUpdateSwapOptions {
   /** The verified helper binary to copy into place. */
   execPath?: string;
   platform?: string;
+  /**
+   * Override the rename used to move the verified helper to `<target>.new`.
+   * Defaults to `fs/promises.rename`; an `EXDEV` result falls back to
+   * copy + chmod + remove.
+   */
+  renameImpl?: (from: string, to: string) => Promise<void>;
 }
 
 export interface ApplyUpdateSwapResult {
@@ -108,6 +114,32 @@ function isNodeExecutable(execPath: string): boolean {
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** Loopback hosts for which plain HTTP is accepted (tests and local releases). */
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
+
+/**
+ * Refuse anything that is not HTTPS, except explicit loopback HTTP.
+ *
+ * Update payloads are executable, so a plain-HTTP URL anywhere other than the
+ * local machine is a remote-code-execution path; reject before fetching.
+ */
+function assertSecureUrl(raw: string): void {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch (error) {
+    throw new HelperError("E_UPDATE_INSECURE_URL", `invalid update URL '${String(raw)}'`, {
+      cause: error,
+    });
+  }
+  if (url.protocol === "https:") return;
+  if (url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname.toLowerCase())) return;
+  throw new HelperError(
+    "E_UPDATE_INSECURE_URL",
+    `refusing insecure update URL '${String(raw)}' (https required; http is loopback-only)`,
+  );
 }
 
 function storedRelaunchArgs(env: NodeJS.ProcessEnv, fallback: string[], launchEnv?: string): string[] {
@@ -167,6 +199,7 @@ export class SelfUpdater {
   async check(): Promise<UpdateCheckResult> {
     const current = this.options.currentBuild || this.options.currentVersion;
     try {
+      assertSecureUrl(this.options.manifestUrl);
       const response = await this.fetchImpl(this.options.manifestUrl, {
         signal: AbortSignal.timeout(8000),
         headers: { "cache-control": "no-cache" },
@@ -226,7 +259,7 @@ export class SelfUpdater {
         latest: "",
         updateAvailable: false,
         asset: null,
-        code: "E_UPDATE_MANIFEST",
+        code: error instanceof HelperError ? error.code : "E_UPDATE_MANIFEST",
         error: messageOf(error),
       };
     }
@@ -243,9 +276,15 @@ export class SelfUpdater {
       };
     }
     const asset = info.asset;
+    try {
+      assertSecureUrl(asset.url);
+    } catch (error) {
+      return { ok: false, code: "E_UPDATE_INSECURE_URL", error: messageOf(error) };
+    }
     const dir = this.options.downloadsDir ?? join(homedir(), "Downloads");
     const name = looseFilename(asset.url, this.options.appName, info.latest, this.platform);
     const path = join(dir, name);
+    const part = `${path}.part`;
 
     try {
       await mkdir(dir, { recursive: true });
@@ -276,30 +315,50 @@ export class SelfUpdater {
       await pipeline(
         Readable.fromWeb(response.body as unknown as import("node:stream/web").ReadableStream),
         hasher,
-        createWriteStream(path),
+        createWriteStream(part),
       );
     } catch (error) {
-      await rm(path, { force: true });
+      await rm(part, { force: true });
       return { ok: false, code: "E_UPDATE_DOWNLOAD", error: messageOf(error) };
     }
 
+    // Verify before the bytes are visible under the final name. A failed
+    // download must leave neither `.part` nor a partial executable in place.
     const digest = hash.digest("hex");
     if (digest !== asset.sha256) {
-      await rm(path, { force: true });
+      await rm(part, { force: true });
       return {
         ok: false,
         code: "E_UPDATE_CHECKSUM",
         error: `checksum mismatch (got ${digest.slice(0, 12)}…, expected ${asset.sha256.slice(0, 12)}…)`,
       };
     }
+    if (typeof asset.size === "number" && bytes !== asset.size) {
+      await rm(part, { force: true });
+      return {
+        ok: false,
+        code: "E_UPDATE_CHECKSUM",
+        error: `size mismatch (got ${bytes} bytes, expected ${asset.size})`,
+      };
+    }
     if (bytes === 0) {
-      await rm(path, { force: true });
+      await rm(part, { force: true });
       return { ok: false, code: "E_UPDATE_DOWNLOAD", error: "download was empty" };
+    }
+
+    try {
+      // Windows rename does not replace an existing file atomically.
+      if (this.platform === "win32") await rm(path, { force: true });
+      await rename(part, path);
+    } catch (error) {
+      await rm(part, { force: true });
+      return { ok: false, code: "E_UPDATE_DOWNLOAD", error: messageOf(error) };
     }
     if (this.platform !== "win32") {
       try {
         await chmod(path, 0o755);
       } catch (error) {
+        await rm(path, { force: true });
         return { ok: false, code: "E_UPDATE_DOWNLOAD", error: `chmod failed: ${messageOf(error)}` };
       }
     }
@@ -410,14 +469,16 @@ function pidAlive(pid: number): boolean {
 /**
  * Wait for `pid`, then replace `target` with the running helper binary.
  *
- * Sequence: copy helper -> `.new`, rename target -> `.old`, rename `.new` ->
- * target, chmod. Any failure after the target moves restores `.old`.
+ * Sequence: move the verified helper to `.new` (rename, or copy + chmod + rm on
+ * `EXDEV`), rename target -> `.old`, rename `.new` -> target, chmod. Any failure
+ * after the target moves restores `.old`.
  */
 export async function applyUpdateSwap(options: ApplyUpdateSwapOptions): Promise<ApplyUpdateSwapResult> {
   const platform = options.platform ?? process.platform;
   const execPath = options.execPath ?? process.execPath;
   const waitMs = options.waitMs ?? 60000;
   const pollMs = options.pollMs ?? 200;
+  const renameImpl = options.renameImpl ?? rename;
   const target = options.target;
   const backup = `${target}.old`;
   const next = `${target}.new`;
@@ -438,8 +499,15 @@ export async function applyUpdateSwap(options: ApplyUpdateSwapOptions): Promise<
 
   let movedOld = false;
   try {
-    await copyFile(execPath, next);
-    if (platform !== "win32") await chmod(next, 0o755);
+    try {
+      await renameImpl(execPath, next);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException | undefined)?.code !== "EXDEV") throw error;
+      // The downloaded helper and the target live on different filesystems.
+      await copyFile(execPath, next);
+      if (platform !== "win32") await chmod(next, 0o755);
+      await rm(execPath, { force: true });
+    }
     await rm(backup, { force: true });
     await rename(target, backup);
     movedOld = true;

@@ -22,6 +22,29 @@ semantics. The default path has a memory scratch convention that adapter
 authors do not get for free; adapters receive the raw instance and may use
 their own calling convention. Tests cover both paths.
 
+### Update 2026-12-01 — reusable scratch and serialized drive
+
+- Host writes (`sure_init` config and `sure_feed` kind+data) go through one
+  helper. If the instance exports `sure_alloc(len) -> i32`, the host calls it
+  and writes only to the returned non-zero pointer; an unusable result is
+  `E_WASM_MEMORY`. This is the safe opt-in for a module that grows or allocates
+  its own heap.
+- Without `sure_alloc`, a per-`WebAssembly.Memory` `WeakMap` caches a scratch
+  region at the end of linear memory. The region is reused only while
+  `memory.buffer.byteLength` equals the size recorded at reservation and the
+  payload fits its whole-page capacity. If the module grew memory in between,
+  the host reserves a fresh region at the new end rather than reusing bytes the
+  module may have claimed. The region remains host-owned only for the call; a
+  module that keeps a payload must copy it.
+- The honest limit is unchanged: a module that grows or allocates **without**
+  exporting `sure_alloc` races the host for the same bytes. The safe contract
+  is to export `sure_alloc`.
+- `drive()` calls are serialized by a promise queue per handle. Each call waits
+  for the previous one, then re-checks `closed` and drains. A rejected drive
+  swallows its queue slot so the next call still runs; `close()` makes a queued
+  or later drive reject with `E_WASM_CLOSED`. `feed()` after close throws the
+  same code.
+
 ## ADR-002 — One process, two loopback ports
 
 **Context.** A browser UI needs a static origin with cross-origin isolation,
@@ -89,6 +112,26 @@ version because the binary is a copy of it. The prelude is a string in the
 packager, so it is tested through the real packaged binary (cold-start test),
 not by importing it. Sourcemaps are excluded from assets.
 
+### Update 2026-12-01 — atomic cache, optional core, external modules
+
+- Cache extraction writes every asset to `<uiDir>.tmp-<pid>` first and only
+  then `renameSync(tmp, uiDir)`. A valid `uiDir` is never removed on the happy
+  path. If the rename fails because another process completed the cache first,
+  the temp dir is removed and the existing dir is accepted only when it has
+  `index.html` (and `core.wasm` when a core is embedded). A stale partial dir
+  is removed and the fully written temp dir is renamed into place; a failure
+  rethrows after cleaning the temp dir. Partial caches are never left as the
+  live cache, and a normal second run reuses the complete cache untouched.
+- `core` is optional (`PackageOptions.core?`, `PackagePlan.core: string | null`).
+  With no core the packager embeds no `core/core.wasm`, excludes it from
+  `assetNames` and the stamp, does not extract it, and does not set the core
+  environment variable. `envCore` remains the option name when a core is
+  present.
+- `external?: string[]` is copied to `PackagePlan.external` and passed straight
+  to `esbuild.build({ external })`, so a module that must stay a runtime
+  `require()` is not inlined. The CLI accepts repeated `--external <module>`
+  flags and the JSON config accepts an array.
+
 ## ADR-004 — Self-update by rename, never by overwriting a running image
 
 **Context.** A process cannot reliably overwrite its own executable on Windows,
@@ -110,6 +153,28 @@ or manual cleanup; that is deliberate rollback material. The wait is bounded
 (`waitMs`, default 60 s) so a stuck old process produces a clear error rather
 than an orphan. Relaunch arguments should be the user's original arguments, not
 a launcher's rewritten argv; products record those separately.
+
+### Update 2026-12-01 — atomic download, HTTPS, cross-device swap
+
+- `download()` streams to `${path}.part`, hashing and counting bytes as it
+  writes. Only after SHA-256 and the optional `asset.size` match does it remove
+  an existing target on Windows and `rename` `.part` into place (chmod on
+  non-Windows). Any network, hash or size failure removes `.part` and returns
+  `{ ok: false, code, error }`; no partial executable appears under the final
+  name. A size mismatch is reported as `E_UPDATE_CHECKSUM`, like a digest
+  mismatch.
+- `manifestUrl` and `asset.url` must be `https:`. Plain `http:` is accepted
+  only for loopback hosts `127.0.0.1`, `localhost`, `[::1]` and `::1` so local
+  release tests still work. Anything else fails with
+  `E_UPDATE_INSECURE_URL` in `check()` (manifest) or `download()` (asset)
+  before a fetch; `apply()` inherits the download check. A URL that cannot be
+  parsed is treated the same way: the helper cannot prove it is secure.
+- `ApplyUpdateSwapOptions.renameImpl` (default `fs/promises.rename`) moves the
+  verified helper to `<target>.new`. An `EXDEV` result falls back to
+  `copyFile` + chmod `0o755` on non-Windows + removal of the source, so a
+  download on another filesystem still swaps. The target -> `.old` and
+  `.new` -> target renames stay native, and the existing rollback of `.old`
+  and cleanup of `.new` is unchanged.
 
 ## ADR-005 — WASI sockets by shelling out
 
