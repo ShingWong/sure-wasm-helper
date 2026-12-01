@@ -1,6 +1,6 @@
 {
   "name": "@shing.wong/sure-wasm-helper",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Generic WASM reactor host, loopback UI/WebSocket host, WASI socket adapter, SEA packager, self-updater and cold-start bench",
   "type": "module",
   "license": "MIT",
@@ -45,7 +45,7 @@
     }
   },
   "bin": {
-    "sure-pack": "./bin/sure-pack.mjs"
+    "sure-pack": "bin/sure-pack.mjs"
   },
   "scripts": {
     "prepare": "npm run build",
