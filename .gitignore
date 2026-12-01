@@ -6,3 +6,6 @@ fixtures/.sea/
 fixtures/synthetic-app/dist/
 test/.tmp/
 *.log
+
+# npm pack output
+*.tgz

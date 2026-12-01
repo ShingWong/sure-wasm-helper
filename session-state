@@ -1,48 +1,62 @@
 # Session state
 
-Phase: complete
+Phase: complete — ready to publish
 Status: green
 
 ## Milestones
 
-- [x] Foundation (commit `1474239`): package metadata, MIT licence, docs
-      skeleton, CI gate, pre-commit hook, docs verifier.
-- [x] Core modules: `wasm-loader` (sure ABI v1 + `CoreAbiAdapter` seam),
-      `loopback-host`, `wasi-socket`, `updater` (+ `runApplyUpdateCli`),
-      `packager` (+ `sure-pack`), `bench-cold`.
+- [x] Foundation: package metadata, MIT licence, docs skeleton, CI gate,
+      pre-commit hook, docs verifier.
+- [x] Core modules: `wasm-loader` (sure ABI v1 + generic `CoreAbiAdapter` seam
+      with custom `instantiate` / pre-built `instance`), `loopback-host`,
+      `wasi-socket`, `updater` (+ `runApplyUpdateCli`), `packager`
+      (+ `sure-pack`), `bench-cold`.
 - [x] Fixtures: `synthetic-core.wat/.wasm` (wabt-built, validated for a real
       JSON effect array), synthetic packaged app with a >1 KiB UI.
-- [x] Tests: loader (including a non-`sure_*` adapter), loopback (COOP/COEP,
-      426, text and binary WS), updater (mock release server, bad SHA, node
-      refusal, swap/backup, wait timeout), WASI (mock spawn), packager plan,
-      docs link gate, packaged cold start.
+- [x] Tests: loader (sure ABI, non-`sure_*` adapter, asc-style facade
+      instantiate, mismatch, drive guard), loopback (COOP/COEP, 426, text and
+      binary WS, traversal), updater (mock release server, bad SHA, node
+      refusal, swap/backup, wait timeout, build-date ordering, invalid pid),
+      WASI (mock spawn), packager plan, docs link gate, packaged cold start.
+- [x] Master review: cold `npm ci && npm run verify`; standalone packaged
+      binary from a directory with no checkout or `node_modules`; structural
+      and full-history security scans; history rewritten to remove a test
+      fixture's internal-path literal.
 
 ## Decisions
 
 - Package is zero-domain: no protocol, account or message-format concepts.
-- Default ABI is `sure_*` v1; `CoreAbiAdapter` lets a product keep a domain
-  ABI (`sm_*`/`op_*`) and still use the same drive loop and step guard.
+- Default ABI is `sure_*` v1; `CoreAbiAdapter<TInstance>` lets a product keep
+  a domain ABI (`sm_*`/`op_*`, or an asc binding object) and still use the
+  loader handshake. `instantiate` covers bindings that adapt strings/names.
 - Exactly one runtime dependency: `ws`. Everything else is dev-only.
 - Node 22 SEA is the packaging mechanism; `postject` + `esbuild` are dev deps.
-- The prelude sets `SURE_APP_LAUNCH_ARGS` so an update relaunch uses the
-  caller's original argv, not a rewritten `--ui-dir`.
+- The prelude records the caller's original argv in `SURE_APP_LAUNCH_ARGS`
+  (configurable, e.g. `--env-launch SURE_MAIL_LAUNCH_ARGS`) so an update
+  relaunch does not pin the new build to the old UI directory.
 - Loopback servers bind `127.0.0.1` by default; overriding is an explicit risk
   documented in ADR-002.
-- Self-update swaps by rename and leaves `<target>.old` for rollback.
+- Self-update swaps by rename and leaves `<target>.old` for rollback. Build
+  dates prevent downgrading a newer local build.
 - WASI sockets shell out to wasmtime; no native addon.
 - Docs currency is enforced by `scripts/verify-docs.mjs`.
 
-## Tests run
+## Tests run (master verification, 2026-12-01)
 
-`npm run verify` (build + `node --test` + `verify:docs`): exit 0.
+`npm ci` then `npm run verify`: exit 0.
 
-- 31 tests, 31 pass, 0 fail, 0 cancelled.
-- Cold start of the packaged synthetic app (final run): 211.2 / 134.3 /
-  146.3 / 118.1 / 149.5 ms, median **146.3 ms** against the **350 ms** budget.
-- Across full verification runs the median ranged 115.6–156.8 ms; all pass.
-  The first run includes one-time asset extraction, the rest are starts.
-- `npm pack --dry-run` includes `dist/` (16 files, 24.9 kB tarball).
-- `npm install` runs `prepare` -> `tsc` successfully (git dependency works).
+- 34 tests, 34 pass, 0 fail, 0 skipped.
+- Cold start of the packaged synthetic app (final verify run):
+  **median 155.4 ms** against the **350 ms** budget.
+- Earlier full runs ranged 115.6–156.8 ms; never raised the budget.
+- Standalone check from `/tmp` with no checkout or `node_modules`:
+  `--version` correct; `GET /` 200, 2164 bytes, COOP `same-origin`;
+  `GET /core.wasm` 200, `application/wasm`, 370 bytes; assets extracted to
+  `XDG_CACHE_HOME/sure-synthetic/ui-<stamp>`.
+- Structural security scan: pass (one `.wasm` binary confirmed by eye).
+- Full history scan: pass (57 blob/path pairs, 1 binary/large skipped;
+  identity only the repository owner's project address).
+- `npm pack --dry-run`: 16 files, 26.0 kB tarball, includes `dist/` and `bin/`.
 
 ## Open risks
 

@@ -54,7 +54,9 @@
     "test": "node --test test/*.test.mjs",
     "verify:docs": "node scripts/verify-docs.mjs",
     "verify": "npm run build && node --test test/*.test.mjs && npm run verify:docs",
-    "build:fixtures": "node scripts/build-synthetic-core.mjs"
+    "build:fixtures": "node scripts/build-synthetic-core.mjs",
+    "prepack": "npm run build",
+    "prepublishOnly": "npm run verify"
   },
   "dependencies": {
     "ws": "^8.23.1"
