@@ -37,10 +37,10 @@ Status: green
 `npm run verify` (build + `node --test` + `verify:docs`): exit 0.
 
 - 31 tests, 31 pass, 0 fail, 0 cancelled.
-- Cold start of the packaged synthetic app (final run): 231.2 / 157.8 /
-  113.4 / 115.6 / 106.1 ms, median **115.6 ms** against the **350 ms** budget.
-- Earlier full run: median 150.1 ms; both pass. The first run includes the
-  one-time asset extraction, the rest are process starts.
+- Cold start of the packaged synthetic app (final run): 210.4 / 145.2 /
+  146.9 / 156.8 / 160.0 ms, median **156.8 ms** against the **350 ms** budget.
+- Across full verification runs the median ranged 115.6–156.8 ms; all pass.
+  The first run includes one-time asset extraction, the rest are starts.
 - `npm pack --dry-run` includes `dist/` (16 files, 24.9 kB tarball).
 - `npm install` runs `prepare` -> `tsc` successfully (git dependency works).
 

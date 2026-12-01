@@ -6,7 +6,7 @@ import { mkdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { assertColdStart } from "../dist/bench-cold.js";
-import { packageApp } from "../dist/packager.js";
+import { runSurePackCli } from "../dist/packager.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
@@ -19,16 +19,21 @@ test("packaged synthetic app starts within the cold-start budget", { timeout: 24
   await rm(cache, { recursive: true, force: true });
   await rm(binary, { force: true });
 
-  const packaged = await packageApp({
-    app: "sure-synthetic",
-    entry: join(root, "fixtures", "synthetic-app", "entry.ts"),
-    uiDir: join(root, "fixtures", "synthetic-app", "ui"),
-    core: join(root, "fixtures", "synthetic-core.wasm"),
-    out: binary,
-    noArgsArgs: "serve --ui --ui-dir {uiDir}",
-  });
-  assert.equal(packaged.ok, true);
-  assert.match(packaged.stamp, /^[0-9a-f]{16}$/);
+  const code = await runSurePackCli([
+    "--app",
+    "sure-synthetic",
+    "--entry",
+    join(root, "fixtures", "synthetic-app", "entry.ts"),
+    "--ui-dir",
+    join(root, "fixtures", "synthetic-app", "ui"),
+    "--core",
+    join(root, "fixtures", "synthetic-core.wasm"),
+    "--out",
+    binary,
+    "--no-args-args",
+    "serve --ui --ui-dir {uiDir}",
+  ]);
+  assert.equal(code, 0);
 
   const version = execFileSync(binary, ["--version"], { encoding: "utf8" });
   assert.match(version, /sure-synthetic 0\.1\.0/);
