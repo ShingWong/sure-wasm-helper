@@ -44,6 +44,26 @@ server and WebSocket relay to the network. The default is `127.0.0.1`; the
 caller may override `host` explicitly, and must then own authentication and
 firewall policy. The helper does not add auth.
 
+### Update 2026-12-01 — loopback hardening
+
+- Path containment now goes through the exported
+  `isPathWithin(root, file, separator = sep)` helper. Both the static handler
+  and `resolveUiFile` use it, so Windows `resolve()` results separated by `\`
+  are accepted instead of being rejected with 400 / `null`. The traversal guards
+  did not move: a raw `..` segment is still rejected before `normalize`, and a
+  sibling prefix such as `C:\uix` is not inside `C:\ui`.
+- `onWsClose({ context, req, code, reason })` runs exactly once per accepted
+  socket, for a normal client close and for `terminate()`. `reason` is decoded
+  as UTF-8 and is empty when the peer sent none. Thrown or rejected callback
+  errors are logged and never reach the server.
+- `relayPort: false` selects single-port mode. No second server is created or
+  bound; the same upgrade handler is attached to the UI server, and the handle
+  reports `relayPort === uiPort` with `relayUrl = ws://<host>:<uiPort>/`. A
+  plain GET on that port still serves the UI with COOP/COEP; the **426 Upgrade
+  Required** body exists only on a separately bound relay port. Omitting
+  `relayPort` or passing a number keeps the dual-port behaviour and defaults
+  (`8788` UI / `8787` relay) unchanged.
+
 ## ADR-003 — Single-file binaries through Node SEA
 
 **Context.** Node 22 ships a Single Executable Application mechanism. A
@@ -108,6 +128,16 @@ the component build; this package passes the flag but does not verify the
 handshake. The adapter is a process-per-connection convenience, not a
 multiplexed server. The `listen` path streams stdout lines; binary framing is
 the component's responsibility, not this adapter's.
+
+**Update 2026-12-01 — hardening.** `connect()` now caps combined stdout+stderr
+at `maxBytes` (default 1 MiB); over the cap it kills the child with `SIGKILL`
+and rejects with `E_WASI_SOCKET_OVERFLOW` exactly once. Prerequisite checks
+collapsed into one `resolvePrerequisites()` pass, and
+`WasiSocketPortOptions.resolveImpl` injects runtime discovery so tests can run
+a mock `spawnImpl` without wasmtime. `listen()` accepts
+`WasiListenOptions.onError`, always attaches a child `'error'` listener (an
+async error is never an unhandled EventEmitter error), and flushes a non-empty
+trailing stdout line — with a trailing `\r` stripped — on `'close'`.
 
 ## ADR-006 — Documentation and errors are gated
 

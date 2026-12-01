@@ -68,6 +68,10 @@ const host = await createLoopbackHost({
   onWsMessage: ({ data, isBinary, send }) => {
     send(isBinary ? data : { echo: data });
   },
+  // Fires once per socket, including after terminate(); async errors are logged.
+  onWsClose: ({ context, code, reason }) => {
+    console.log("socket closed", code, reason, context);
+  },
 });
 
 console.log(host.uiUrl, host.relayUrl);
@@ -77,6 +81,50 @@ await host.close();
 The UI server sends `cross-origin-opener-policy: same-origin` and
 `cross-origin-embedder-policy: require-corp`, which is what cross-origin
 isolated browser features (OPFS sync handles, `SharedArrayBuffer`) require.
+
+By default the WebSocket relay lives on a second loopback port and `relayUrl`
+points at it. Pass `relayPort: false` for single-port mode: no second server is
+created, upgrades are handled on the UI port, `host.relayPort` equals
+`host.uiPort`, and `host.relayUrl` is `ws://<host>:<uiPort>/`. A plain HTTP GET
+on that port still serves the UI (with COOP/COEP) rather than a 426 response.
+`onWsClose` is called exactly once per accepted socket with
+`{ context, req, code, reason }`; `reason` is UTF-8 decoded and empty when the
+client sends none, and callback errors are logged without crashing the server.
+
+## WASI sockets
+
+```ts
+import { createWasiSocketPort } from "@shing.wong/sure-wasm-helper/wasi-socket";
+
+const port = createWasiSocketPort({
+  componentPath: "socket.component.wasm",
+  runtime: "wasmtime",
+});
+
+const result = await port.connect({
+  address: "127.0.0.1:25",
+  message: "EHLO example",
+  timeoutMs: 30_000,
+  maxBytes: 1024 * 1024,
+});
+
+const handle = await port.listen({
+  address: "127.0.0.1:0",
+  onLine: (line) => console.log(line),
+  onError: (error) => console.error(error.code, error.message),
+});
+handle.close(); // SIGTERM
+```
+
+`WasiConnectOptions.maxBytes` (default 1 MiB) bounds the combined stdout and
+stderr that `connect()` collects; a chunk that would exceed it kills the child
+and rejects with `E_WASI_SOCKET_OVERFLOW`. `WasiListenOptions.onError` receives
+async child errors as `E_WASI_SOCKET_FAILED`; the adapter always attaches an
+`error` listener, so omitting the callback cannot crash the process.
+`WasiSocketPortOptions.resolveImpl` overrides runtime discovery, primarily for
+tests: combine `runtime: "no-such-runtime"` with
+`resolveImpl: async () => "/mock/wasmtime"` and an injected `spawnImpl` to run
+without wasmtime on the host.
 
 ## Packaging
 
