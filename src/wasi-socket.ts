@@ -39,6 +39,8 @@ export interface WasiSocketPortOptions {
   env?: NodeJS.ProcessEnv;
   /** Injectable spawn for tests. Defaults to node:child_process.spawn. */
   spawnImpl?: WasiSpawnImpl;
+  /** Injectable runtime resolver for tests. Defaults to `resolveRuntime`. */
+  resolveImpl?: (runtime: string) => Promise<string | null>;
 }
 
 export interface WasiConnectOptions {
@@ -46,6 +48,8 @@ export interface WasiConnectOptions {
   message?: string;
   tls?: boolean;
   timeoutMs?: number;
+  /** Cap on combined stdout+stderr bytes. Defaults to 1 MiB. */
+  maxBytes?: number;
 }
 
 export interface WasiConnectResult {
@@ -57,6 +61,8 @@ export interface WasiConnectResult {
 export interface WasiListenOptions {
   address: string;
   onLine: (line: string) => void;
+  /** Receives async child errors instead of an unhandled EventEmitter error. */
+  onError?: (err: HelperError) => void;
 }
 
 export interface WasiListenHandle {
@@ -134,42 +140,57 @@ export class WasiSocketPort {
   readonly runtime: string;
   private readonly env: NodeJS.ProcessEnv;
   private readonly spawnImpl: WasiSpawnImpl;
+  private readonly resolveImpl: (runtime: string) => Promise<string | null>;
 
   constructor(options: WasiSocketPortOptions) {
     this.componentPath = options.componentPath;
     this.runtime = options.runtime ?? "wasmtime";
     this.env = { ...process.env, ...(options.env ?? {}) };
     this.spawnImpl = options.spawnImpl ?? defaultSpawn;
+    this.resolveImpl = options.resolveImpl ?? resolveRuntime;
+  }
+
+  /**
+   * Check the component once and resolve the runtime once. Both `available()`
+   * and the launch paths go through this, so a connect/listen never re-checks
+   * prerequisites independently.
+   */
+  private async resolvePrerequisites(): Promise<{
+    runtimePath: string;
+    componentPath: string;
+  } | null> {
+    try {
+      await access(this.componentPath, constants.R_OK);
+    } catch {
+      return null;
+    }
+    let runtimePath: string | null;
+    try {
+      runtimePath = await this.resolveImpl(this.runtime);
+    } catch {
+      return null;
+    }
+    if (!runtimePath) return null;
+    return { runtimePath, componentPath: this.componentPath };
   }
 
   /** True when both the runtime and the component file are usable. */
   async available(): Promise<boolean> {
-    try {
-      await access(this.componentPath, constants.R_OK);
-    } catch {
-      return false;
-    }
-    return (await resolveRuntime(this.runtime)) !== null;
+    return (await this.resolvePrerequisites()) !== null;
   }
 
-  private async runtimePath(): Promise<string> {
-    if (!(await this.available())) {
+  /** Open a connection, optionally send one message, and collect the reply. */
+  async connect(options: WasiConnectOptions): Promise<WasiConnectResult> {
+    const prerequisites = await this.resolvePrerequisites();
+    if (!prerequisites) {
       throw new HelperError(
         "E_WASI_SOCKET_UNAVAILABLE",
         `WASI socket prerequisites missing: runtime '${this.runtime}' or component '${this.componentPath}'`,
       );
     }
-    const resolved = await resolveRuntime(this.runtime);
-    if (!resolved) {
-      throw new HelperError("E_WASI_SOCKET_UNAVAILABLE", `runtime '${this.runtime}' not found on PATH`);
-    }
-    return resolved;
-  }
-
-  /** Open a connection, optionally send one message, and collect the reply. */
-  async connect(options: WasiConnectOptions): Promise<WasiConnectResult> {
-    const runtimePath = await this.runtimePath();
+    const runtimePath = prerequisites.runtimePath;
     const timeoutMs = options.timeoutMs ?? 30000;
+    const maxBytes = options.maxBytes ?? 1024 * 1024;
     const args = argsFor("connect", {
       componentPath: this.componentPath,
       address: options.address,
@@ -191,6 +212,7 @@ export class WasiSocketPort {
     return new Promise<WasiConnectResult>((resolve, reject) => {
       let stdout = "";
       let stderr = "";
+      let totalBytes = 0;
       let settled = false;
       const timer = setTimeout(() => {
         if (settled) return;
@@ -199,12 +221,38 @@ export class WasiSocketPort {
         reject(new HelperError("E_WASI_SOCKET_TIMEOUT", `connect timed out after ${timeoutMs}ms`));
       }, timeoutMs);
 
+      /**
+       * Account for one chunk before it is appended. A chunk that would push
+       * the combined output past `maxBytes` kills the child and settles once;
+       * later data/close/error events are ignored.
+       */
+      const account = (chunk: string | Buffer, stream: "stdout" | "stderr"): boolean => {
+        if (settled) return false;
+        const size = typeof chunk === "string" ? Buffer.byteLength(chunk, "utf8") : chunk.byteLength;
+        if (totalBytes + size > maxBytes) {
+          settled = true;
+          clearTimeout(timer);
+          child.kill("SIGKILL");
+          reject(
+            new HelperError(
+              "E_WASI_SOCKET_OVERFLOW",
+              `connect ${stream} exceeded the ${maxBytes}-byte maxBytes cap`,
+            ),
+          );
+          return false;
+        }
+        totalBytes += size;
+        return true;
+      };
+
       child.stdout?.setEncoding("utf8");
       child.stderr?.setEncoding("utf8");
       child.stdout?.on("data", (chunk: string | Buffer) => {
+        if (!account(chunk, "stdout")) return;
         stdout += String(chunk);
       });
       child.stderr?.on("data", (chunk: string | Buffer) => {
+        if (!account(chunk, "stderr")) return;
         stderr += String(chunk);
       });
       child.on("error", (error) => {
@@ -229,7 +277,14 @@ export class WasiSocketPort {
    * sends SIGTERM and returns immediately.
    */
   async listen(options: WasiListenOptions): Promise<WasiListenHandle> {
-    const runtimePath = await this.runtimePath();
+    const prerequisites = await this.resolvePrerequisites();
+    if (!prerequisites) {
+      throw new HelperError(
+        "E_WASI_SOCKET_UNAVAILABLE",
+        `WASI socket prerequisites missing: runtime '${this.runtime}' or component '${this.componentPath}'`,
+      );
+    }
+    const runtimePath = prerequisites.runtimePath;
     const args = argsFor("listen", {
       componentPath: this.componentPath,
       address: options.address,
@@ -265,13 +320,19 @@ export class WasiSocketPort {
       }
     });
     child.on("error", (error) => {
-      emit(`error: ${error.message}`);
+      // Keep a listener attached even without a callback so an async spawn
+      // failure can never become an unhandled EventEmitter error.
+      if (!options.onError) return;
+      try {
+        options.onError(failed(`listen child failed: ${error.message}`, error));
+      } catch {
+        // A consumer's callback must not take down the child's stream.
+      }
     });
     child.on("close", () => {
-      if (buffer.length > 0) {
-        emit(buffer.replace(/\r$/, ""));
-        buffer = "";
-      }
+      const trailing = buffer.replace(/\r$/, "");
+      buffer = "";
+      if (trailing.length > 0) emit(trailing);
     });
 
     return {
@@ -291,5 +352,8 @@ export function createWasiSocketPort(options: WasiSocketPortOptions): WasiSocket
   return new WasiSocketPort(options);
 }
 
-/** Present so callers can test the child type without importing node types. */
+/**
+ * Present so callers can test the child type without importing node types.
+ * The `spawn` import above stays live because `defaultSpawn` uses it.
+ */
 export type WasiChild = ChildProcess;

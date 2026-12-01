@@ -78,6 +78,41 @@ The UI server sends `cross-origin-opener-policy: same-origin` and
 `cross-origin-embedder-policy: require-corp`, which is what cross-origin
 isolated browser features (OPFS sync handles, `SharedArrayBuffer`) require.
 
+## WASI sockets
+
+```ts
+import { createWasiSocketPort } from "@shing.wong/sure-wasm-helper/wasi-socket";
+
+const port = createWasiSocketPort({
+  componentPath: "socket.component.wasm",
+  runtime: "wasmtime",
+});
+
+const result = await port.connect({
+  address: "127.0.0.1:25",
+  message: "EHLO example",
+  timeoutMs: 30_000,
+  maxBytes: 1024 * 1024,
+});
+
+const handle = await port.listen({
+  address: "127.0.0.1:0",
+  onLine: (line) => console.log(line),
+  onError: (error) => console.error(error.code, error.message),
+});
+handle.close(); // SIGTERM
+```
+
+`WasiConnectOptions.maxBytes` (default 1 MiB) bounds the combined stdout and
+stderr that `connect()` collects; a chunk that would exceed it kills the child
+and rejects with `E_WASI_SOCKET_OVERFLOW`. `WasiListenOptions.onError` receives
+async child errors as `E_WASI_SOCKET_FAILED`; the adapter always attaches an
+`error` listener, so omitting the callback cannot crash the process.
+`WasiSocketPortOptions.resolveImpl` overrides runtime discovery, primarily for
+tests: combine `runtime: "no-such-runtime"` with
+`resolveImpl: async () => "/mock/wasmtime"` and an injected `spawnImpl` to run
+without wasmtime on the host.
+
 ## Packaging
 
 ```bash

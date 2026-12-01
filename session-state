@@ -1,7 +1,7 @@
 # Session state
 
-Phase: complete — published 0.1.0
-Status: green (npm live; one staged 0.1.1 awaiting 2FA)
+Phase: hardening — `wasi-socket` adapter (branch `feat/wasi-hardening`)
+Status: green locally; 0.1.2 prepared, not published (0.1.1 remains staged on npm)
 
 ## Milestones
 
@@ -39,6 +39,14 @@ Status: green (npm live; one staged 0.1.1 awaiting 2FA)
 - Self-update swaps by rename and leaves `<target>.old` for rollback. Build
   dates prevent downgrading a newer local build.
 - WASI sockets shell out to wasmtime; no native addon.
+- `WasiSocketPort` resolves the component and runtime once per launch through
+  `resolvePrerequisites()`; `resolveImpl` is injectable so tests never need a
+  host wasmtime.
+- `connect()` bounds combined stdout+stderr at `maxBytes` (default 1 MiB),
+  kills the child on overflow and rejects `E_WASI_SOCKET_OVERFLOW` exactly once.
+- `listen()` always attaches a child `'error'` listener, forwards
+  `E_WASI_SOCKET_FAILED` to `onError`, and flushes a non-empty trailing line on
+  close.
 - Docs currency is enforced by `scripts/verify-docs.mjs`.
 
 ## Tests run (master verification, 2026-12-01)
@@ -72,6 +80,17 @@ Status: green (npm live; one staged 0.1.1 awaiting 2FA)
 - The repository `package.json` stays at `0.1.0`; the only post-publish change
   is the normalised `bin` path (`bin/sure-pack.mjs`, no leading `./`).
 
+## WASI hardening (2026-12-01, branch `feat/wasi-hardening`)
+
+- `npm run verify`: build + **41 tests, 41 pass, 0 fail, 0 skipped** + docs gate.
+- New coverage: `resolveImpl` + mock `spawnImpl` with a runtime absent from
+  PATH; overflow on stdout and stderr (child killed); async child `'error'`
+  forwarded to `onError`; omitted `onError` does not crash; trailing-line flush
+  with `\r` stripped; a trailing bare `\r` is not emitted as an empty line.
+- Version is **0.1.2** because npm already holds a staged `0.1.1`; a staged
+  version must never be reused. Publishing and merging belong to the master
+  session.
+
 ## Open risks
 
 - SEA is experimental in Node 22; the packaged binary pins the build Node.
@@ -79,3 +98,9 @@ Status: green (npm live; one staged 0.1.1 awaiting 2FA)
   silently raised.
 - WASI TLS depends on the installed wasmtime and component; the flag is passed
   but the handshake is not verified by this package.
+- `connect()` holds up to `maxBytes` of output in memory (1 MiB by default);
+  raising the cap accepts more memory per connection.
+- `listen()` no longer emits an `error: ...` stdout line; consumers must pass
+  `onError` to observe async child failures.
+- A `0.1.1` stage still needs npm 2FA withdrawal; `0.1.2` is prepared but not
+  published.

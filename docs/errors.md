@@ -27,11 +27,17 @@ callers decide whether to throw or return a result — `updater` returns
 |------|------|--------|
 | `E_WASI_SOCKET_UNAVAILABLE` | Runtime or component file is missing | Rejects `connect`/`listen` before spawning |
 | `E_WASI_SOCKET_TIMEOUT` | `connect` exceeded `timeoutMs` | Kills the child and rejects |
-| `E_WASI_SOCKET_FAILED` | The runtime could not be spawned | Rejects with the spawn error |
+| `E_WASI_SOCKET_OVERFLOW` | Combined stdout+stderr in `connect` would exceed `maxBytes` (default 1 MiB) | Kills the child with `SIGKILL`, clears the timeout and rejects; no partial reply is returned |
+| `E_WASI_SOCKET_FAILED` | The runtime could not be spawned, or a listening child emitted an async `'error'` | Rejects `connect`/`listen`, or calls `WasiListenOptions.onError` |
 
 `connect()` resolves with `{ connected: false, stderr }` when the runtime exits
 non-zero; a non-zero exit is a protocol result, not a helper failure. The
 component owns framing and its own output.
+
+For `E_WASI_SOCKET_OVERFLOW`, recovery is caller-side: raise `maxBytes` if the
+protocol legitimately returns more output, or treat the peer as hostile and
+reconnect. For `E_WASI_SOCKET_FAILED` from `listen()`, the callback receives a
+`HelperError`; restart `listen()` once the runtime is available.
 
 ## Updater (`updater`)
 
