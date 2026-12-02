@@ -62,6 +62,23 @@ test("package plan collects UI, core and extra assets with env defaults", async 
   assert.equal(plan.envCore, "SURE_APP_CORE_WASM");
   assert.equal(plan.envBuild, "SURE_APP_BUILD");
   assert.equal(plan.envUi, "SURE_APP_UI_DIR");
+  assert.equal(plan.defaultUiPort, 8788);
+  const custom = resolvePackagePlan({
+    app: "synthetic",
+    entry,
+    uiDir,
+    out,
+    defaultUiPort: 9123,
+  });
+  assert.equal(custom.defaultUiPort, 9123);
+});
+
+test("CLI accepts a configurable default UI port", () => {
+  const options = parsePackageCli([
+    "--app", "synthetic", "--entry", entry, "--ui-dir", uiDir, "--out", out,
+    "--default-ui-port", "9123",
+  ]);
+  assert.equal(options.defaultUiPort, 9123);
 });
 
 test("computeStamp is deterministic and changes with the entry hash", async () => {

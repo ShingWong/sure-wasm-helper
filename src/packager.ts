@@ -44,6 +44,8 @@ export interface PackageOptions {
   assets?: PackageAsset[] | Record<string, string>;
   /** Arguments used when the binary starts with no CLI arguments. */
   noArgsArgs?: string | string[];
+  /** Browser-opener port when noArgsArgs omits --port. */
+  defaultUiPort?: number;
   /** Modules esbuild must leave as runtime `require()` calls. */
   external?: string[];
   envCore?: string;
@@ -69,6 +71,7 @@ export interface PackagePlan {
   envUi: string;
   envLaunch: string;
   noArgsArgs: string[] | null;
+  defaultUiPort: number;
   buildDate: string;
 }
 
@@ -177,6 +180,7 @@ export function resolvePackagePlan(options: PackageOptions): PackagePlan {
     envUi: options.envUi ?? "SURE_APP_UI_DIR",
     envLaunch: options.envLaunch ?? "SURE_APP_LAUNCH_ARGS",
     noArgsArgs,
+    defaultUiPort: options.defaultUiPort ?? 8788,
     buildDate: new Date().toISOString(),
   };
 }
@@ -327,7 +331,7 @@ if (require("node:sea").isSea()) {
     process.argv = [process.argv[0], process.argv[1], ...rewritten];
     if (!rewritten.includes("--no-open")) {
       setTimeout(() => {
-        const url = "http://127.0.0.1:" + (rewritten.includes("--port") ? rewritten[rewritten.indexOf("--port") + 1] : "8788") + "/";
+        const url = "http://127.0.0.1:" + (rewritten.includes("--port") ? rewritten[rewritten.indexOf("--port") + 1] : String(CONFIG.defaultUiPort)) + "/";
         const command = process.platform === "darwin" ? "open" : process.platform === "win32" ? "cmd" : "xdg-open";
         const argv = process.platform === "win32" ? ["/c", "start", "", url] : [url];
         try {
@@ -529,6 +533,15 @@ export function parsePackageCli(argv: string[]): PackageOptions {
         external.push(takeValue(argv, index, flag));
         index += 1;
         break;
+      case "--default-ui-port": {
+        const port = Number(takeValue(argv, index, flag));
+        if (!Number.isInteger(port) || port < 1 || port > 65535) {
+          fail("--default-ui-port must be 1-65535");
+        }
+        options.defaultUiPort = port;
+        index += 1;
+        break;
+      }
       default:
         fail(`unknown argument '${flag}'`);
     }
@@ -549,6 +562,7 @@ export function parsePackageCli(argv: string[]): PackageOptions {
 
 const USAGE = `usage: sure-pack --app <name> --entry <file> --ui-dir <dir> --out <file>
        [--core <wasm>] [--asset name=path]... [--external <module>]...
+       [--default-ui-port <n>]
        [--no-args-args "serve --ui"]
        [--env-core NAME] [--env-build NAME] [--env-ui NAME] [--env-launch NAME]
        [--config sure-pack.json]`;
