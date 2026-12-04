@@ -1,6 +1,6 @@
 {
   "name": "@shing.wong/sure-wasm-helper",
-  "version": "0.1.4",
+  "version": "0.2.0",
   "description": "Generic WASM reactor host, loopback UI/WebSocket host, WASI socket adapter, SEA packager, self-updater and cold-start bench",
   "type": "module",
   "license": "MIT",
@@ -42,10 +42,22 @@
       "types": "./dist/bench-cold.d.ts",
       "import": "./dist/bench-cold.js",
       "default": "./dist/bench-cold.js"
+    },
+    "./manifest": {
+      "types": "./dist/manifest.d.ts",
+      "import": "./dist/manifest.js",
+      "default": "./dist/manifest.js"
+    },
+    "./installer": {
+      "types": "./dist/installer.d.ts",
+      "import": "./dist/installer.js",
+      "default": "./dist/installer.js"
     }
   },
   "bin": {
-    "sure-pack": "bin/sure-pack.mjs"
+    "sure-pack": "bin/sure-pack.mjs",
+    "sure-manifest": "bin/sure-manifest.mjs",
+    "sure-installer": "bin/sure-installer.mjs"
   },
   "scripts": {
     "prepare": "npm run build",

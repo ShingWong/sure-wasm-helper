@@ -15,6 +15,8 @@ async function uiFixture() {
   await writeFile(join(dir, "index.html"), body);
   await writeFile(join(dir, "app.js"), "console.log('app');");
   await writeFile(join(dir, "theme.css"), "body { color: black; }");
+  await writeFile(join(dir, "site.webmanifest"), '{"name":"fixture"}');
+  await writeFile(join(dir, "favicon.ico"), Buffer.from([0, 0, 1, 0]));
   return { dir, body };
 }
 
@@ -87,6 +89,11 @@ test("loopback host serves the UI with COOP/COEP and a working relay", async (t)
 
   const css = await fetch(new URL("theme.css", host.uiUrl));
   assert.match(css.headers.get("content-type"), /text\/css/);
+
+  const manifest = await fetch(new URL("site.webmanifest", host.uiUrl));
+  assert.equal(manifest.headers.get("content-type"), "application/manifest+json; charset=utf-8");
+  const icon = await fetch(new URL("favicon.ico", host.uiUrl));
+  assert.equal(icon.headers.get("content-type"), "image/x-icon");
 
   assert.equal((await fetch(new URL("__health", host.uiUrl))).status, 200);
 

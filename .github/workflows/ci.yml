@@ -61,3 +61,42 @@ jobs:
           curl -sf "$url/" | grep -q "synthetic"
           curl -sfI "$url/core.wasm" | grep -qi "content-type: application/wasm"
           kill "$pid"
+
+  installer-posix:
+    name: installer (POSIX)
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # macOS is deferred indefinitely: the owner has only an older Intel
+        # Mac mini and the hosted macOS runner queue is not viable. Re-add
+        # macos-13 here when a runner is available; the installer still
+        # detects Darwin, it is simply not CI-verified.
+        os: [ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Installer and manifest tests
+        run: node --test test/installer.test.mjs test/manifest.test.mjs
+
+  installer-windows:
+    name: installer (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      # POSIX E2E cases skip on Windows; the PS1 AST check runs under 5.1 and 7.
+      - name: Installer and manifest tests
+        run: node --test test/installer.test.mjs test/manifest.test.mjs

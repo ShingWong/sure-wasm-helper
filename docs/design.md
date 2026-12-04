@@ -87,6 +87,13 @@ firewall policy. The helper does not add auth.
   `relayPort` or passing a number keeps the dual-port behaviour and defaults
   (`8788` UI / `8787` relay) unchanged.
 
+### Update 2026-12-04 — standard PWA media types
+
+`.webmanifest` is served as `application/manifest+json; charset=utf-8` and
+`.ico` as `image/x-icon`, so a packaged UI can ship a manifest and favicon
+without a product-specific content-type override. Unknown extensions still use
+`application/octet-stream`.
+
 ## ADR-003 — Single-file binaries through Node SEA
 
 **Context.** Node 22 ships a Single Executable Application mechanism. A
@@ -222,6 +229,9 @@ matching change to the mapped contract document:
 | `src/updater.ts` | `docs/design.md`, `docs/errors.md` |
 | `src/packager.ts`, `bin/sure-pack.mjs` | `docs/design.md` |
 | `src/bench-cold.ts` | `docs/design.md`, `docs/errors.md` |
+| `src/installer.ts` | `docs/design.md`, `docs/errors.md` |
+| `src/manifest.ts` | `docs/design.md`, `docs/errors.md` |
+| `bin/sure-installer.mjs`, `bin/sure-manifest.mjs` | `docs/design.md` |
 | `package.json` | `docs/design.md` |
 | any other `src/**` | `docs/design.md` |
 
@@ -231,3 +241,42 @@ non-zero and print the code and message; library callers may inspect `.code`.
 **Cost.** A pure refactor under `src/` requires touching `docs/design.md`,
 even when behaviour is unchanged. That is accepted: the document records the
 current design, not only deltas.
+
+## ADR-007 — Generic installers and release manifests
+
+**Context.** Each application that ships a SEA binary also needs a bootstrap
+installer (`curl | sh`, `irm | iex`) and a `latest.json` manifest. Copying both
+into every product duplicates security-sensitive shell and PowerShell, and the
+copies drift.
+
+**Decision.** `./manifest` builds and merges release fragments; `./installer`
+renders two installers from product-neutral options. The installer generator
+validates every field before interpolation (`app`, `repo`, `binaryName`, URL
+and path allow-lists), so a product value cannot become shell or PowerShell
+code. The generated scripts:
+
+- verify SHA-256 and, when present, the manifest's byte size; a missing hash
+  tool is a hard failure, never a skipped check;
+- stage the replacement inside the destination directory and rename it, so the
+  install is atomic and cannot fail with `EXDEV`; a failed verification leaves
+  the previous binary in place;
+- default to HTTPS with TLS 1.2+ and constrain redirects with
+  `--proto-redir '=https'`. Both HTTPS-only flags are omitted **only** when the
+  caller passes an explicit loopback `--manifest-url` / `-ManifestUrl`;
+- never edit shell dotfiles, never delete user data, and only remove the
+  installed binary on `--uninstall`;
+- on Windows, use `Invoke-WebRequest -UseBasicParsing` on PowerShell 5.1,
+  `$ProgressPreference = 'SilentlyContinue'`, a `.exe` → `.old` rename swap
+  with rollback, and `[Environment]::SetEnvironmentVariable` for `PATH`;
+  `-Uninstall` removes only `<bin>.exe`/`.old`, never the install directory or
+  its parent (a `Programs\sure-mail` directory may hold a click-to-install
+  bootstrap or sibling apps).
+
+`buildReleaseManifestFragment` preserves `released` and per-asset `builtAt`;
+`mergeReleaseManifests` keeps the newest `released` and rejects duplicate
+platform keys. The updater's downgrade protection therefore keeps working.
+
+**Cost.** The templates are string-built and need tests on POSIX `sh`,
+PowerShell 5.1 and 7+, and the `awk` manifest parser. The installer test suite
+covers pretty and minified JSON, reordered keys, a stripped `PATH`, hash/size
+failures, loopback-only URLs, spaces in the install directory and uninstall.
