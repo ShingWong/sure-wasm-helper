@@ -69,9 +69,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macos-13 is the Intel image; macos-latest (arm64) was not being
-        # acquired by a hosted runner and timed out in the queue.
-        os: [ubuntu-24.04, macos-13]
+        # macOS is deferred indefinitely: the owner has only an older Intel
+        # Mac mini and the hosted macOS runner queue is not viable. Re-add
+        # macos-13 here when a runner is available; the installer still
+        # detects Darwin, it is simply not CI-verified.
+        os: [ubuntu-24.04]
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
@@ -80,7 +82,6 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      # The same suite on Linux (dash/mawk) and macOS (BSD sh/awk/shasum).
       - name: Installer and manifest tests
         run: node --test test/installer.test.mjs test/manifest.test.mjs
 

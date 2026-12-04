@@ -206,8 +206,11 @@ Branch `feat/v0.2.0-installer`; package version bumped to **0.2.0**.
   and `.ico` (`image/x-icon`).
 - Docs: README, `docs/design.md` ADR-007 and the ADR-002 media-type update,
   `docs/errors.md`; `scripts/verify-docs.mjs` maps the new modules/bins.
-- CI: `installer-posix` on `ubuntu-24.04` + `macos-latest`; `installer-windows`
-  on `windows-latest`.
+- CI: `installer-posix` on `ubuntu-24.04`; `installer-windows` on
+  `windows-latest`. macOS is deferred indefinitely: the owner has only an
+  older Intel Mac mini and the hosted macOS runner queue is not viable
+  (`macos-latest` arm64 and `macos-13` both failed to acquire a runner).
+  `install.sh` still detects Darwin; re-add `macos-13` when a runner exists.
 - Local gates: `npm run verify` **77 pass / 0 fail / 2 skipped** (the two
   Windows-only PS1 tests skip on Linux), `verify:docs` ok, `npm pack --dry-run`
   includes both new bins and dist modules.

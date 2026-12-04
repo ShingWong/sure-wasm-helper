@@ -224,7 +224,9 @@ renames a running `.exe` to `.old` instead of overwriting it, and updates the
 User `PATH` through `[Environment]::SetEnvironmentVariable` (never `setx`).
 Both scripts omit the HTTPS-only flags **only** when the caller passes an
 explicit loopback `--manifest-url` / `-ManifestUrl`; production downloads stay
-HTTPS-only, including redirects.
+HTTPS-only, including redirects. CI verifies `install.sh` on Linux and
+`install.ps1` on Windows; macOS remains detected by the script but is not
+CI-verified in this milestone.
 
 `./manifest` builds one platform fragment from a binary and merges fragments
 into `latest.json`. `build` is read from `<binary> --version`, and `--build`
