@@ -218,3 +218,18 @@ Branch `feat/v0.2.0-installer`; package version bumped to **0.2.0**.
 Known gap: the Windows PS1 install/hash/uninstall/env tests and the AST check
 are written but not yet run locally; the `installer-windows` CI job is the
 first execution.
+
+## 0.2.0 released (2026-12-04)
+
+`main` is `e8972fe`; tag **`v0.2.0`**; npm **`@shing.wong/sure-wasm-helper@0.2.0`**
+is live (the first publish was staged and approved; `npm ci` resolves it).
+CI **47424805703** and Security gate **47424807515** are green.
+
+The release adds `./manifest` (`sure-manifest`), `./installer`
+(`sure-installer`) and the `.webmanifest`/`.ico` media types. The POSIX
+installer suite runs on Ubuntu and the PS1 suite on Windows; macOS is deferred
+indefinitely (owner has only an older Intel Mac mini, hosted runners did not
+acquire). Windows CI caught a real `Get-FileHash` resolution failure; the PS1
+script now uses .NET `SHA256`. The security gate caught `/opt/demo` in a test,
+replaced with `/usr/local/demo` and the branch was squashed so history is clean.
+Local: 77 pass / 0 fail / 2 skipped (Windows-only tests on Linux).
