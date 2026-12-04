@@ -80,6 +80,30 @@ of the two swap codes above. `runApplyUpdateCli` catches, prints and exits 1.
 | `E_COLD_START_PARSE` | No bind URL/port could be parsed from output | Kills the child, then throws |
 | `E_COLD_START_BUDGET` | Median of `runs` exceeds `budgetMs` | Throws after printing the table |
 
+## Release installers (`installer`)
+
+| Code | When | Effect |
+|------|------|--------|
+| `E_INSTALLER_ARG` | `InstallerOptions` fails the generation-time allow-list, the CLI is missing `--app`/`--repo`, or a template placeholder is unfilled | Throws before rendering; nothing is written |
+| `E_INSTALLER_ARG` | `sure-installer` receives an unknown or incomplete argument | CLI prints the code and exits 1 |
+
+The generated scripts use their own `E_*`-free messages: they print an
+actionable line to stderr and exit non-zero. They never fall back to an
+unverified install.
+
+## Release manifests (`manifest`)
+
+| Code | When | Effect |
+|------|------|--------|
+| `E_RELEASE_ARG` | Missing/unsafe `tag`, `repo`, `version`, `platform`, `arch`, `assetName`, `binary`, or a malformed CLI invocation | Throws (or exits 1) before writing |
+| `E_RELEASE_BUILD` | `<binary> --version` cannot run or does not contain `(build <hex>)`, and `--build` was not supplied | No manifest is written |
+| `E_RELEASE_URL` | Asset URL is not `https://`, or is loopback `http://` without `--allow-loopback` | No manifest is written |
+| `E_RELEASE_MANIFEST` | Empty assets, version drift, duplicate platform key, malformed `sha256`/`size`/timestamp, or an unreadable fragment | No merged manifest is written |
+
+`buildReleaseManifestFragment` preserves `released` and per-asset `builtAt`;
+`mergeReleaseManifests` keeps the newest `released` so the updater's downgrade
+check continues to work.
+
 ## Documentation gate (`scripts/verify-docs.mjs`)
 
 The gate is not a library and defines no `E_*` code. It prints the offending

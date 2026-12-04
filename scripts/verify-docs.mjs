@@ -23,7 +23,11 @@ const REQUIRED_DOCS = new Map([
   ["src/updater.ts", ["docs/design.md", "docs/errors.md"]],
   ["src/packager.ts", ["docs/design.md"]],
   ["src/bench-cold.ts", ["docs/design.md", "docs/errors.md"]],
+  ["src/installer.ts", ["docs/design.md", "docs/errors.md"]],
+  ["src/manifest.ts", ["docs/design.md", "docs/errors.md"]],
   ["bin/sure-pack.mjs", ["docs/design.md"]],
+  ["bin/sure-installer.mjs", ["docs/design.md"]],
+  ["bin/sure-manifest.mjs", ["docs/design.md"]],
   ["package.json", ["docs/design.md"]],
 ]);
 

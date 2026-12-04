@@ -16,6 +16,8 @@ and self-updates.
 | `@shing.wong/sure-wasm-helper/updater` | Manifest check, verified download, executable swap and apply-update CLI |
 | `@shing.wong/sure-wasm-helper/packager` | Build a Node SEA single-file binary with UI/core assets extracted to a cache |
 | `@shing.wong/sure-wasm-helper/bench-cold` | Measure packaged-binary cold start against a budget |
+| `@shing.wong/sure-wasm-helper/installer` | Render dependency-free `install.sh` / `install.ps1` for a release manifest |
+| `@shing.wong/sure-wasm-helper/manifest` | Build and merge GitHub `latest.json` release fragments |
 
 Runtime dependency: `ws` only. Node `>=22`.
 
@@ -194,6 +196,45 @@ plain `http:` is accepted only for loopback hosts (`127.0.0.1`, `localhost`,
 `E_UPDATE_INSECURE_URL` before a fetch. If the helper and target live on
 different filesystems (`EXDEV`), the swap falls back to copy + chmod + remove
 of the source, then the same `.old` rollback sequence.
+
+## Installers and release manifests
+
+`./installer` renders two self-contained installers for an app that publishes a
+`latest.json` release manifest. It validates every value before interpolating,
+so a product name, repository or URL cannot become shell or PowerShell code.
+
+```ts
+import { writeInstallers } from "@shing.wong/sure-wasm-helper/installer";
+
+await writeInstallers({
+  app: "example",
+  repo: "acme/example",
+  binaryName: "example",
+  defaultWindowsSubdir: "Programs\\example",
+  outDir: "dist",
+});
+```
+
+The generated `install.sh` is strict POSIX `sh`, requires only `curl` or `wget`
+plus a SHA-256 tool, stages the replacement inside the destination directory
+(so the rename is atomic and never crosses filesystems), and refuses to install
+if the size or hash differs. The generated `install.ps1` runs on PowerShell 5.1
+and 7+, enables TLS 1.2, uses `Invoke-WebRequest -UseBasicParsing` on 5.1,
+renames a running `.exe` to `.old` instead of overwriting it, and updates the
+User `PATH` through `[Environment]::SetEnvironmentVariable` (never `setx`).
+Both scripts omit the HTTPS-only flags **only** when the caller passes an
+explicit loopback `--manifest-url` / `-ManifestUrl`; production downloads stay
+HTTPS-only, including redirects.
+
+`./manifest` builds one platform fragment from a binary and merges fragments
+into `latest.json`. `build` is read from `<binary> --version`, and `--build`
+overrides it for a cross-built artifact that cannot run on the build host.
+
+```bash
+npx sure-manifest fragment --binary dist/example-linux-x64 --out dist/latest-linux.json \
+  --version 1.2.3 --tag v1.2.3 --repo acme/example --platform linux --arch x64
+npx sure-manifest merge --out dist/latest.json dist/latest-*.json
+```
 
 ## Development
 

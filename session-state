@@ -182,3 +182,36 @@ Status: green locally; 0.1.3 prepared, not published (0.1.1 remains staged on np
   undo a close or keep the server alive.
 - Windows path separation is proven through explicit `"/"` and `"\\"` separator
   arguments on Linux, not by running the suite on a Windows host.
+
+## 0.2.0 installer branch (2026-12-04)
+
+Branch `feat/v0.2.0-installer`; package version bumped to **0.2.0**.
+
+- `src/manifest.ts` + `./manifest` + `bin/sure-manifest.mjs`: build one
+  platform fragment, merge fragments, preserve `released`/`builtAt`, keep the
+  newest `released`, reject version drift and duplicate platform keys,
+  strict `sha256`/`size`/URL/tag validation. CLI: `fragment` and `merge`.
+- `src/installer.ts` + `./installer` + `bin/sure-installer.mjs`: render
+  strict POSIX `install.sh` and PowerShell 5.1/7+ `install.ps1`. The shell
+  script has a POSIX `awk` JSON parser (pretty, minified, reordered keys),
+  mandatory SHA-256 + size checks, atomic stage-inside-destination install,
+  signal cleanup that exits, and prints a PATH hint without editing dotfiles.
+  Loopback `--manifest-url` omits **both** `--proto '=https'` and
+  `--proto-redir '=https'`; production keeps both. The PS1 script enables TLS
+  1.2, uses `-UseBasicParsing` on 5.1, the `.exe` → `.old` rename swap with
+  restore, and `[Environment]::SetEnvironmentVariable` for PATH. `-Uninstall`
+  removes only `<bin>.exe`/`.old` and the exact User-PATH entry; it never
+  deletes the install directory or its parent.
+- `./loopback-host` now serves `.webmanifest` (`application/manifest+json`)
+  and `.ico` (`image/x-icon`).
+- Docs: README, `docs/design.md` ADR-007 and the ADR-002 media-type update,
+  `docs/errors.md`; `scripts/verify-docs.mjs` maps the new modules/bins.
+- CI: `installer-posix` on `ubuntu-24.04` + `macos-latest`; `installer-windows`
+  on `windows-latest`.
+- Local gates: `npm run verify` **77 pass / 0 fail / 2 skipped** (the two
+  Windows-only PS1 tests skip on Linux), `verify:docs` ok, `npm pack --dry-run`
+  includes both new bins and dist modules.
+
+Known gap: the Windows PS1 install/hash/uninstall/env tests and the AST check
+are written but not yet run locally; the `installer-windows` CI job is the
+first execution.
